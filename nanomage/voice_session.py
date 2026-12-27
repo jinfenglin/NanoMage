@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 from .mage import CACHE
+from .planning import DEFAULT_PLANNER
 from .queue_state import CommandQueue
 
 
@@ -37,8 +38,10 @@ class VoiceSession:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = directory / "listener.lock"
         self.info = directory / "status.json"
+        self.ended = directory / "ended.json"
         self.stop = directory / "stop"
         self.details = {}
+        self.planner = None
 
     def stopping(self):
         return self.stop.exists()
@@ -52,7 +55,9 @@ class VoiceSession:
         if state in ("listening", "ready") and os.environ.pop("NANOMAGE_DETACHED", None) == "1":
             with open(os.devnull, "w") as sink:
                 os.dup2(sink.fileno(), 2)
-        self.details.update(state=state, **fields)
+        self.details.update(
+            state=state, planner_status=getattr(self.planner, "status", None), **fields
+        )
         tmp = self.info.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.details))
         tmp.replace(self.info)
@@ -67,9 +72,13 @@ class VoiceSession:
                     "A voice listener is already running. Use 'voice status'."
                 ) from None
             self.stop.unlink(missing_ok=True)
+            self.ended.unlink(missing_ok=True)
+            self.end_reason = "stopped"
             # Only the process holding the listener lock can remove abandoned queues.
             for old in self.lock.parent.glob("queue-*.sqlite"):
-                old.unlink(missing_ok=True)
+                tag = old.stem.removeprefix("queue-")
+                if len(tag) == 32 and all(c in "0123456789abcdef" for c in tag):
+                    old.unlink(missing_ok=True)
             session_id = uuid4().hex
             self.queue = self.commands(session_id)
             try:
@@ -78,15 +87,38 @@ class VoiceSession:
                     "starting",
                     session_id=session_id,
                     started=time.time(),
+                    duration=getattr(args, "listen_seconds", 600),
                     pid=os.getpid(),
-                    target="demo" if args.demo else args.window,
+                    target=(
+                        "demo"
+                        if args.demo
+                        else (
+                            f"screen:{args.screen}"
+                            if getattr(args, "screen", None)
+                            else args.window
+                        )
+                    ),
                     execute=args.execute,
+                    focus_on_send=True,
+                    interactive=True,
+                    allow_address=getattr(args, "allow_address", False),
+                    allow_keyboard=getattr(args, "allow_keyboard", False),
                     microphone=not getattr(args, "text_only", False),
                     max_steps=getattr(args, "max_steps", 3),
+                    planner=getattr(args, "planner", DEFAULT_PLANNER),
+                    diagnostics=getattr(args, "diagnostics", False),
+                    diagnostic_frames=getattr(args, "diagnostic_frames", False),
                     wake=args.wake,
                 )
                 yield
+            except Exception:
+                self.end_reason = "worker_error"
+                raise
             finally:
+                # Keep only a reason, never the final goal or captured content.
+                self.ended.write_text(
+                    json.dumps({"session_id": session_id, "reason": self.end_reason})
+                )
                 self.info.unlink(missing_ok=True)
                 self.stop.unlink(missing_ok=True)
                 self.queue.path.unlink(missing_ok=True)
@@ -110,8 +142,7 @@ class VoiceSession:
             raise RuntimeError("A voice listener is already running. Use 'voice status'.")
         if argv is None:
             argv = [arg for arg in sys.argv[1:] if arg != "--background"]
-        # Keep the parent alive until the mic actually opens. Startup diagnostics
-        # stay in memory. No unrelated speech, goals or screenshots go to disk.
+        # Wait until the worker (including optional microphone) is ready.
         with tempfile.TemporaryFile() as errors:
             child = subprocess.Popen(
                 [sys.executable, "-m", "nanomage", *argv],

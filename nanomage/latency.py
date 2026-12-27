@@ -7,7 +7,7 @@ from collections import Counter
 from concurrent.futures import wait
 
 from .desktop import Desktop
-from .mage import screen_image
+from .video import VideoStream
 
 
 GOAL = "Click the center of the only bright green square in the grid, marked with a bullseye."
@@ -83,8 +83,11 @@ class GridTest:
         )
 
 
-def mage_trial(test, window, timeline, model, worker, pump):
+def mage_trial(test, window, timeline, model, worker, pump, stream=None):
     """One pixel-only decision. Keep AppKit responsive during generation."""
+    if stream is None:
+        with VideoStream(window, timeline) as active:
+            return mage_trial(test, window, timeline, model, worker, pump, active)
 
     def guard():
         pump()
@@ -95,10 +98,12 @@ def mage_trial(test, window, timeline, model, worker, pump):
     details = {}
     try:
         guard()
-        frame = desktop.observe()
+        clip, raw = stream.take(guard, since=test.started)
+        frame = clip.last
+        desktop.bind(frame, raw)
         details["capture_ms"] = (frame.available_us - frame.source_us) / 1000
         guard()
-        job = worker.submit(model.next_action, screen_image(frame), GOAL, allowed={"click"})
+        job = worker.submit(model.next_action, clip, GOAL, allowed={"click"})
         while not job.done():
             pump()
             wait([job], timeout=0.01)
@@ -109,7 +114,14 @@ def mage_trial(test, window, timeline, model, worker, pump):
         if decision["op"] != "click":
             outcome = "noop" if decision["op"] == "noop" else "blocked"
         else:
-            receipt = desktop.perform(f"grid-{len(test.rows)}", frame, decision, model="Mage-VL")
+
+            def fresh():
+                latest, image = stream.take(guard, after=timeline.elapsed())
+                return image, latest.last.meta
+
+            receipt = desktop.perform(
+                f"grid-{len(test.rows)}", frame, decision, model="Mage-VL", refresh=fresh
+            )
             outcome = receipt.meta["status"]
             details["dispatch_ms"] = (receipt.source_us - ready) / 1000
             if window.click is not None:

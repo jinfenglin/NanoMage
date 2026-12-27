@@ -6,21 +6,33 @@
 
 ## Decision
 
-Use **two roles sharing one ordered timeline**. Local Mage-VL handles fast interaction. A remote API model is the primary slow planner. The planner can also reuse the running Mage-VL instance or run a separate local checkpoint. It plans, checks results and revises subgoals in the background. Only the fast path can address the user or request a sandbox action. The runtime owns interruption, permissions and dispatch.
+**The fast VLM owns the initial execution plan, screen summaries, one grounded action per decision, visual verification and replanning.** These decisions take timestamped video as visual input. The optional slow model edits advisory context for complex goals. It cannot dispatch an event, expand permissions or verify an outcome.
 
-**Agreed scope** · Screen and microphone input, spoken output, sandbox actions and interruption during any of them. The checkpoints, timing budgets and training objectives below are proposed starting points. The existing visual captioner remains the inference baseline.
-
-**Full duplex** means the user can speak or take over the screen while NanoMage is speaking, planning, decoding or waiting for an action result. The first version uses streaming speech recognition and interruptible speech synthesis around the fast model. New evidence can cancel and restart a decode. Native audio tokens and inserting observations into an active decode are later experiments.
+The runtime owns continuous capture, timing, interruption, allowed operations, dispatch and independent checks. Capture continues while the model decodes. Each inference consumes a frozen clip from the stream. New frames enter the next decision or invalidate a stale proposal. A model-internal continuous KV cache, mid-decode observation injection and spoken responses remain future work.
 
 ### Current implementation status
 
+The dashboard defaults to the main display and Live control. The user starts capture with Start session or Start & send. Window mode retains focus checks. Display mode pins a monitor ID and global bounds, verifies the image around the proposed click or scroll, and tolerates small changes elsewhere. Live control enables keyboard and mouse input. A display keyboard action pins a foreground recipient before inference and rechecks its process, identity, title and bounds before committing input. The model uses ordinary desktop input to interact with apps. Direct launch APIs are reserved for manual commands. The CLI retains explicit permissions. Session lifetime is configurable independently of each task's timeout. Target errors pause the queue while the worker remains available.
+
+The [shared action vocabulary](nanomage/actions.py) validates a single JSON proposal and maps normalized coordinates into target units. The [macOS adapter](nanomage/macos.py) posts Quartz events. The [Windows adapter](nanomage/windows.py) uses Win32 input with physical display coordinates. Both support mouse buttons, dragging, drawing, two-axis scrolling, Unicode text and key combinations. Temporary [annotations](nanomage/overlay.py) use a nonactivating panel or a transparent layered window. The [operation reference](README.md#desktop-interface) lists fields and scope. Permission checks are enforced independently of the prompt. A command ID links the proposal, dispatch receipt and video verdict in the event history.
+
+**Restricted address input.** A CLI session with only address-bar permission still requires a typed literal and a supported focused browser. This capability permits the address shortcut and the literal without Return. General keyboard sessions use the normal model-generated plan.
+
+The [Memory tab](nanomage/panel/memory.js) edits local events, knowledge and skills through the authenticated dashboard. The [store](nanomage/memory.py) uses version checks to detect concurrent edits. Users can curate entries from previous command outcomes or import an event from a compact history. Enabled entries provide bounded, untrusted context to Mage-VL during action generation. The automatic extraction and skill validation workflows below remain planned.
+
+The [local dashboard](nanomage/dashboard.py) connects to the active worker through its session ID and [command queue](nanomage/queue_state.py). Typed commands run in order. The worker generates and verifies one action at a time, so the UI distinguishes waiting goals from proposed and dispatched actions. The dashboard reports queue state, current model phase and execution receipts. The microphone starts off. Preview remains available as a mode. Typed and addressed spoken messages use the same fast-model routing during planned work.
+
+**Conversation.** Before desktop work, Mage-VL classifies the turn using a fresh clip and conversation context. [TurnInbox](nanomage/routing.py) checks for linked messages and speech onset throughout the action loop. Explicit cancellation bypasses inference. Pending input freezes dispatch. The controller discards stale proposals and serializes routing, replies, plan edits and action generation on the fast model. A question or acknowledgement updates only the conversation. A separate task stays in FIFO order. Clarification and a conversational pause keep the active runner alive until a reply or cancellation. A correction creates a validated replacement for the pending steps at the current plan revision. The controller preserves the run ID, completed work, receipts, capabilities and remaining action budget, invalidates old planning advice and publishes the updated queue. An empty replacement stops further input for this task. An invalid routing decision asks for clarification.
+
 The [input harness](README.md#phase-1--capture-and-replay) handles recorded video, a webcam, a selected Mac window and microphone input. An in-memory [timeline](nanomage/events.py) orders observations, interruptions and desktop actions. The [history writer](nanomage/history.py) persists compact planning events when requested. The [viewer](nanomage/viewer.py) can open text histories and full debugging archives.
 
-The [desktop interface](nanomage/desktop.py) supports observation, interruption and one validated proposal at a time. The [in-memory preview](nanomage/sandbox.py) tests a single action. The [native review task](nanomage/demo.py) tests two model decisions and verifies success from Cocoa button callbacks. The planner, partial speech recognition, speech synthesis, automatic knowledge and skill extraction, and policy training remain design work.
+The [desktop interface](nanomage/desktop.py) supports observation, interruption and one validated proposal at a time. The [in-memory preview](nanomage/sandbox.py) tests a single action. The [native review task](nanomage/demo.py) tests two model decisions and verifies success from Cocoa button callbacks. Partial speech recognition, speech synthesis, automatic knowledge and skill extraction, and policy training remain design work.
 
-The [voice listener](nanomage/voice.py) runs in the foreground or as a [detached local process](nanomage/voice_session.py). WebRTC VAD processes 20 ms blocks. Three consecutive voiced blocks invalidate the previous command. After 500 ms of detected silence, a worker transcribes one complete utterance with local Whisper. Reject overlong utterances, stale revisions and commands older than ten seconds. Only an addressed command can start another task. Speech can interrupt during inference because the desktop runner checks the utterance revision before dispatch. The listener reuses the same Mage-VL instance across commands. Keyboard input stays disabled. There is no audio retention or speaker authentication.
+The [voice listener](nanomage/voice.py) runs in the foreground or as a [detached local process](nanomage/voice_session.py). WebRTC VAD processes 20 ms blocks. Three consecutive voiced blocks freeze pending input before transcription. After 500 ms of detected silence, a worker transcribes one complete utterance with local Whisper. Reject overlong utterances, stale revisions and commands older than ten seconds. Only an addressed command can start another task. Speech can interrupt during inference because the desktop runner checks the utterance revision before dispatch. The listener reuses the same Mage-VL instance across commands. Final spoken commands can use the general keyboard permission. The narrower address-only permission accepts typed goals only. There is no audio retention or speaker authentication.
 
-The [fast model](nanomage/mage.py) shares one local Mage-VL instance across event summarization, goal checks and action generation. The [desktop loop](nanomage/runner.py) runs inference off the main thread and serializes dispatch. It supplies the latest image, an unverified summary, the explicit goal and previous dispatched operations to the next decision. Strict parsing and validation happen after generation. A changed screen invalidates the pending proposal. The runner may reobserve and generate a replacement once before stopping. An unchanged post-action screen stops the run. Full conversational duplex and constrained decoding remain future work.
+The [fast model](nanomage/mage.py) uses the checkpoint’s video processor for every observation, decision and verification. The [runner](nanomage/runner.py) uses a dedicated [capture thread](nanomage/video.py) and one fast inference worker. The UI thread checks interruption and dispatches validated actions. The isolated demo also evaluates its own state independently to catch incorrect model verdicts. Desktop completion remains a model estimate.
+
+Dashboard sessions start capture when the selected target opens. Perception continues between goals. Keep the dashboard out of the capture area when operating on a screen. Stop the session to stop capture. Inference and camera data stay local by default.
 
 ### What a successful session looks like
 
@@ -30,77 +42,28 @@ The slow planner may still return “open the preview” after the interruption.
 
 ## Two roles, one history
 
-| Responsibility | Fast interaction model | Slow planning model |
+| Responsibility | Fast Mage-VL | Asynchronous context worker |
 | --- | --- | --- |
-| Model | Existing [Mage-VL 4B](https://huggingface.co/microsoft/Mage-VL/tree/d88b153285f1633a61b2f693c59c8576693af185) with a small timing head | GPT Astra or Ada via API, shared Mage-VL, or another local model |
-| Input | Recent frames, active utterance, delivered speech, last action and valid subgoal | Current goal, constraints, outcomes, relevant history and permitted visual evidence |
-| Output | Wait, speak, ask, point, request an action or request help | A subgoal, evidence, preconditions, success test and fallback |
-| Scheduling | Event-driven and preemptible. Handles simple requests independently. | Asynchronous on multi-step goals, ambiguity, failed progress and verification. |
-| Training | Timing, grounding, concise speech, interruption recovery | Decomposition, planning under uncertainty, verification and replanning |
+| Input | Timestamped video, current user instruction, allowed operations and available advice | Goal, bounded recent text observations and action types |
+| Output | Initial and revised plans, event descriptions, one proposed action and a visual verdict after dispatch | Relevant memory, context and high-level subgoals |
+| Schedule | Change-triggered while idle, explicit fresh video on each action cycle | Background memory lookup, optional model call on complex tasks |
+| Authority | Select actions and verify results, subject to native scope and safety checks | Publish text hints for a subsequent decision |
 
-The roles share evidence IDs and observed effects. Each role builds its own prompt and maintains its own attention cache, even when both reuse the same weights. A plan names the intended target by meaning. The fast model must locate it again on the current screen.
+### Configure the optional planner
 
-### Select the slow planner
+Use the **Async planner** selector in the dashboard or `--planner` on `run`, `voice`, `live`, `replay` and `summarize`. The default `astra` profile uses [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) through the [OpenAI Responses adapter](nanomage/astra.py). It reads `OPENAI_API_KEY` and accepts only structured text advice. The `memory` profile performs local memory retrieval with no API calls. The other profiles use independently served Chat Completions endpoints. Even another Mage-VL planner runs outside the fast inference worker. Local servers sharing accelerator resources can still contend for hardware.
 
-Use one launch parameter, **`--planner <profile>`**, on the future duplex runner. It selects the backend for planning, verification and memory updates for the session. It leaves the fast model, voice pipeline and executor unchanged. These are design examples. The current `caption.py` remains a captioning tool.
+For profile `qwen`, set `QWEN_API_URL` to the full chat-completions URL, `QWEN_MODEL_ID` to the deployment name and optionally `QWEN_API_KEY` in the environment before starting NanoMage. Other prefixes are `ASTRA`, `ADA`, `DEEPSEEK` and `MAGE_VL`. Use HTTPS or loopback HTTP. A remote profile transmits task text and recent event descriptions, which can contain private information. Never select it for data that must remain local.
 
-| Parameter | Where planning runs | Behavior |
-| --- | --- | --- |
-| `--planner astra` | Remote GPT Astra API | Proposed first demo. Offload deliberation while Mage-VL stays available for interaction. |
-| `--planner ada` | Remote GPT Ada API | Use the Ada deployment with the same request and response contract. |
-| `--planner mage-vl` | Existing local Mage-VL instance | Load the base weights once. Use a planner prompt, separate decode state and lower scheduling priority. |
-| `--planner qwen` | Separate local checkpoint | Initial vision-capable candidate is [Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/tree/0c351dd01ed87e9c1b53cbc748cba10e6187ff3b). |
-| `--planner deepseek` | Separate local checkpoint | Use a configured DeepSeek checkpoint. A text-only checkpoint receives local descriptions with evidence IDs. |
+### Shared context manager
 
-Resolve the command-line choice first, then the user's saved default. With neither set, reuse `mage-vl` so a new installation stays local. A profile selects exactly one backend. Unknown profiles, missing model files or missing API configuration produce a startup error. Never switch providers or send local evidence to a remote service automatically.
+[ContextManager](nanomage/context.py) owns the session's bounded text history and asynchronous retrieval. It uses only the Python standard library. [History](nanomage/history.py) feeds it screen descriptions and resets task observations on each new goal. The runner supplies a snapshot of the controller-owned plan and current dialogue at the decision boundary. The conversation router updates the live turn list in place. A frozen prompt retains its original evidence until the controller accepts or discards its proposal.
 
-This example makes Astra the saved default. Only the selected profile needs to be configured.
+The fast view prioritizes recent effects, recovery evidence, current dialogue and local notes. More complex decisions can use more historical observations and objectives. The [budgets](README.md#how-nanomage-chooses-context) use UTF-8 bytes to avoid tokenizing every candidate twice. A snapshot reports its role, context version, plan revision, budget, bytes used and number of entries omitted for size. The complete plan remains available for validation and review.
 
-```toml
-[planner]
-default = "astra"
-timeout_s = 10
+The slow view includes recent text observations and selected plan fields. It excludes raw receipts, media, the dialogue list and the local memory store. The goal and plan can still contain sensitive user text. When space is tight, the view marks the plan as partial and drops old completed steps, distant pending steps and optional notes in that order. If the current objective and required outcomes cannot fit, it skips that review.
 
-[planner.profiles.astra]
-backend = "remote_api"
-endpoint_env = "ASTRA_API_URL"
-model_env = "ASTRA_MODEL_ID"
-credential_env = "ASTRA_API_KEY"
-evidence = "text"
-
-[planner.profiles.ada]
-backend = "remote_api"
-endpoint_env = "ADA_API_URL"
-model_env = "ADA_MODEL_ID"
-credential_env = "ADA_API_KEY"
-evidence = "text"
-
-[planner.profiles.mage-vl]
-backend = "shared_fast"
-evidence = "images"
-
-[planner.profiles.qwen]
-backend = "local"
-checkpoint_env = "QWEN_MODEL_PATH"
-evidence = "images"
-
-[planner.profiles.deepseek]
-backend = "local"
-checkpoint_env = "DEEPSEEK_MODEL_PATH"
-evidence = "text"
-```
-
-`astra` and `ada` are NanoMage profile names. Resolve the actual deployment IDs, authentication and capabilities from the configured API. Keep credentials outside prompts, source files and training logs. Adding another model that uses an existing adapter requires only a new profile.
-
-### One planner interface
-
-All backends implement `request(kind, snapshot, deadline, cancellation) → result`. A snapshot carries the task, request type, revision numbers, relevant observations and evidence IDs. An adapter translates it into the provider's format and validates a complete plan, verification or memory proposal against the schema for that request type. The local coordinator owns request IDs, timestamps and revocation. A provider has no access to the executor.
-
-- **Remote API** · Send a bounded, stateless request for each planning or memory job. Default to redacted task text, relevant transcript excerpts, local screen descriptions and action outcomes. Only a profile explicitly configured for images and a vision-capable endpoint may receive selected redacted crops. Raw microphone audio, the continuous screen stream and the full timeline and memory stores stay local. Show the active profile, destination and evidence mode at startup.
-- **Shared Mage-VL** · Run one inference worker with two priority queues. Suspend or cancel planner work between bounded chunks when fast work arrives. Keep the roles' caches and any adapters isolated. A shared instance saves memory but cannot guarantee simultaneous decoding.
-- **Separate local model** · Load only the selected checkpoint alongside Mage-VL. Both local modes run offline with installed weights. For a text-only backend, the fast model supplies grounded observations. If the evidence cannot establish a visual outcome, return `UNKNOWN` or request another observation.
-
-Use a configurable deadline per planning request. On interruption, cancel the request where supported and discard any late completion locally. On timeout, rate limit, malformed response or connection failure, record the failure and keep the fast path responsive. Let the fast model handle independent requests. Pause actions that require the missing plan or verification. Retry a transient failure at most once while the request is current and within its original deadline.
+The local memory reader and slow planner each have one replaceable pending request. Neither holds the context lock while retrieving data or generating output. Late replies must match the active context version and plan revision. Routine actions never wait for inference by the slow planner. A failed first repair can spend up to one second waiting for a current review before the final attempt. For an in-flight correction, the slow planner reviews the first validated draft concurrently with local coverage checking. Only a failed local check can use this advice on the second draft. The uncommitted draft has no writable plan reference. A later correction invalidates its review.
 
 ## Starting points
 
@@ -111,63 +74,69 @@ Use a configurable deadline per planning request. On interruption, cancel the re
 | [Mage-VL](https://github.com/microsoft/Mage/blob/ebe8581c2b28581ee204e94685b23dc5f65b3437/mage_vl/inference_streaming.py) | A cheap timing decision before expensive generation | The released demo collects video segments, scores their causal boundaries and captions selected segments. Its [gate](https://huggingface.co/microsoft/Mage-VL/blob/d88b153285f1633a61b2f693c59c8576693af185/streammind_gate.py) takes visual tokens and predicts silence or speech. Our controller also needs instruction revisions, playback and pending action state. |
 | [Mage-VL-Cowork](https://github.com/microsoft/Mage/blob/ebe8581c2b28581ee204e94685b23dc5f65b3437/mage_vl_cowork/README.md) | GUI grounding, supervised trajectories and online reinforcement learning with verifiable outcomes | Apply the training approach to decisions made while the world keeps moving. The installed Mage-VL checkpoint has no demonstrated desktop-action accuracy here. |
 
+### MiniSkydive desktop input on macOS and Windows
+
+Source review of [MiniSkydive commit 3979e60](https://github.com/MiG-NJU/MiniSkydive/tree/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453). The project [labels Windows a preview](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/README.md#L5). The following describes the code paths and their limitations. Live behavior still depends on the OS, target application and permissions.
+
+The [fast prompt](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/agent/prompts.py#L81-L118) requests one GUI action per step. A [streaming parser](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/actions/parser.py#L223-L346) turns complete text commands into structured actions. The [runtime](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/agent/runtime.py#L1209-L1316) queues them as they arrive, so the one-action convention rests partly on the prompt. The [session](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/api/skydive_session.py#L329-L504) routes some commands to a local executor and others to the native client with a command ID. The client returns an execution receipt. The [next observation](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/agent/runtime.py#L1388-L1415) provides visual evidence of the effect.
+
+| Capability | macOS | Windows |
+| --- | --- | --- |
+| Capture and coordinates | [ScreenCaptureKit](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/app/Sources/MiniSkydiveKit/Capture/ScreenCaptureEngine.swift#L228-L262) streams a display, with optional exclusion of the app's windows. Quartz maps frame pixels to display points. | [MSS or GDI](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/actions/windows_executor.py#L717-L831) captures one screen and maps coordinates against primary display bounds. The final mouse input uses virtual desktop coordinates. |
+| Mouse and keyboard | [Swift Quartz](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/app/Sources/MiniSkydiveKit/Input/QuartzActionExecutor.swift#L148-L263) posts mouse events, Unicode text and key combinations. [Python Quartz](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/actions/executor.py#L356-L527) also handles mouse down/up and drawing paths. | [Win32 SendInput](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/actions/windows_executor.py#L973-L1137) handles mouse buttons, drag, paths, both scroll axes, Unicode and key combinations. It checks whether Windows integrity levels would block input. |
+| App launch and focus | The [companion panel](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/app/Sources/MiniSkydiveApp/MiniSkydiveMain.swift#L6-L24) uses a nonactivating style. [App launch](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/actions/executor.py#L286-L349) uses `open -a` and tries to activate the application. | [App launch](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/src/skydive_agent/actions/windows_executor.py#L1139-L1180) resolves executable names, shortcuts or URIs and uses `os.startfile`. The [overlay](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/windows/miniskydive_win.py#L189-L215) uses click-through and no-activation flags. |
+
+**Implications for NanoMage.** Screen selection defines which pixels the VLM observes. Keyboard input still depends on foreground focus. A browser dashboard can retain focus on another monitor, and activating an application by name can select the wrong window.
+
+In macOS display mode, a shortcut proposed while the dashboard owns focus can reach the system event tap only if the OS reports an exact enabled symbolic shortcut. Dispatch rechecks the dashboard identity, shortcut registration and display geometry. This exception never permits typing, individual keys or an application shortcut into the dashboard. Receipts distinguish the system shortcut from application input and record why a focus check failed. Subsequent questions retain the task receipt alongside up to three follow-ups so the assistant can explain the original failure.
+
+**Action authority.** The general runner supplies a capability set. Mage-VL decides which steps achieve the goal, including ordering, argument generation, shortcuts and how to recover. The runner validates schema, permissions, current recipient, scope, freshness and interruptions. The plan cannot grant new capabilities.
+
+**Focus on send** is an optional user-directed step before model inference. A typed job stores the selected window ID and owner PID. The worker rechecks visibility and target scope. It requests focus once only if the dashboard is still active and the job is less than three seconds old. macOS matches one Accessibility window by process, geometry and, when necessary, title. Windows uses the selected HWND with `SetForegroundWindow`. Both require actual foreground confirmation. If automatic switching fails, the user has the remainder of a 15-second window to switch manually. The runner takes fresh video after the switch and checks the recipient again before the first input.
+
+**[Focus recovery](nanomage/focus.py)** runs between dispatches for an active window or pinned browser. The controller checks cancellation and input activity before requesting focus once per goal. It will dismiss a same-process Chrome or Edge suggestion list on macOS only after confirming the original Accessibility window, focused toolbar field and any just-typed literal. The popup can change height as suggestions arrive. Its identity and anchor must stay fixed. One PID-directed Escape is allowed per qualifying action. The controller verifies foreground ownership, records a focus event, and drops pre-recovery proposals and frames. It retains the validated pre-action frame for visual verification. A held mouse button, partial dispatch or human takeover stops recovery.
+
+Screen mode permits movement between applications. The address-only option has a manual focus path. General operation selection uses the same model interface across applications.
+
 ### Local evidence and its limits
 
 The existing `load_captioner` ran on the M4 Max with the default prompt, BF16 on MPS and Microsoft's soccer clip. After one warm-up per shape, the median of seven calls was **1,339 ms** for four 512 × 288 frames and **921 ms** for the first frame of each group. Timing includes processing and complete text generation with device synchronization. It excludes capture and model load. Output lengths varied. These measurements do not predict time to first audio or GUI accuracy.
 
-Remote planning and shared Mage-VL each require one local copy of Mage-VL, about **9.5 GB** of BF16 weights. The separate local Qwen example brings the combined weights to approximately **27 GB** before caches, activations, audio and the OS on this 64 GB Mac. Only Mage-VL has been run here. Measure network delay for remote planning and MPS contention for local planning. Keep voice detection, playback and the stop path on CPU. Never wait for a planner slot to stop output.
+The earlier single-frame measurement is historical. The agent now requires at least two real frames per call. Benchmark capture, summary, action generation and verification separately from local memory lookup and network latency.
 
 ## Runtime
 
 ```mermaid
 flowchart LR
-    S[Screen or replay] --> E[Event log]
-    A[Mic or scripted speech] --> V[Voice detection and streaming ASR]
-    V --> E
-    E --> H[Task state and recent evidence]
-    H --> G[Fast timing head]
-    G -->|request or revise| D[Fast interaction model]
-    G -->|consult| E
-    H -->|recent snapshot and valid plan| D
-    H -->|bounded snapshot| P[Planner adapter]
-    P <-->|API profile| RA[Remote Astra or Ada]
-    P <-->|shared profile| LM[Existing Mage-VL worker]
-    P <-->|local profile| LC[Local Qwen or DeepSeek]
-    P -->|validated plan or verification| E
-    P -->|proposed facts and skills| M[Local memory validation]
-    M -->|versioned writes| E
-    E -->|accepted facts| K[Knowledge memory]
-    E -->|accepted procedures| L[Skill memory]
-    K -->|relevant facts| H
-    L -->|matching skills| H
-    D -->|help request| E
-    D -->|structured proposal| B[Output checks]
-    V -->|speech onset| I[Interrupt handler]
-    X[Escape or user takeover] --> I
-    I -->|invalidate pending output| B
-    I -->|new epoch| E
-    B --> T[Speech and captions]
-    B --> U[Overlay or sandbox action]
-    I -->|flush playback| T
-    T -->|delivered prefix| E
-    U -->|receipt and next screen| E
-    E -.-> R[Opt-in training and replay export]
+    A[Screen or window] --> B[Bounded video buffer]
+    B -->|rolling clips| V[Fast Mage-VL]
+    U[Typed or spoken goal] --> V
+    V -->|event summary| E[Compact history]
+    V -->|initial plan and revisions| F[Execution plan JSON]
+    F -->|current step and context| V
+    V -->|one proposed action| G[Scope and freshness checks]
+    G -->|allowed| D[Native dispatch]
+    D -->|receipt| E
+    D -->|effect| A
+    B -->|pre and post input frames| V
+    V -->|visual verdict| E
+    E -.-> P[Background context worker]
+    U -.-> P
+    P -.->|complex goals, corrections and recovery| S[Slow planner]
+    S -.->|subgoals and facts| P
+    P -.->|revision-checked context| F
+    I[Interrupt or cancel] --> G
 ```
 
-### 1. Keep receiving input during output
+### 1. Keep receiving input during inference
 
-- **Screen** · Start with the existing recording and timed events, then add a macOS ScreenCaptureKit source for one window. Start at 8 captures/s for cheap change detection. Keep a short native-resolution ring for crops, downsampled keyframes for context, cursor position and the coordinate transform for each frame. Exclude the assistant's overlay from capture. A periodic refresh catches small changes.
-- **Voice** · Use local voice activity detection (VAD) and streaming automatic speech recognition (ASR). Emit speech start, partial revisions, final text and speech end independently. Use playback as an echo-cancellation reference, with headphones as a first test. Keep the microphone open during speech synthesis. Typed instructions enter as finalized input.
-- **Timing** · Give each event a session sequence number, source time and availability time on one monotonic clock. Source time anchors “that one” to the screen seen when the word was spoken. Availability time determines what the policy could know. A late transcript can refer back to a frame without rewriting an earlier decision.
-- **Load** · Keep capture and playback independent of inference and network I/O. Assign sequence IDs before coalescing redundant frames or superseded partials for inference. Persist only meaningful transitions in the planning log. Preserve stops, corrections, final text, execution receipts and playback progress. If critical input is lost, log the gap, pause actions and request a fresh observation.
+A live desktop producer samples the selected target at a nominal 8 Hz. The ring keeps at most 32 compressed frames and three seconds of history. The newest full-resolution pixels support coordinate validation. A target change, a geometry change, a time reversal or a gap over two seconds resets the ring. An unavailable source cannot supply synthetic frames. Video capture and microphone callbacks never wait for slow planning.
 
-### 2. Construct the policy input
+### 2. Freeze a causal video clip
 
-At decision time `t`, freeze a snapshot of events available by `t`. Pin the current goal, constraints, last correction, active speech and outstanding action IDs. Include recent delivered dialogue, verified effects and the latest screen. On a reference such as “the previous one,” also retrieve the frame nearest the spoken reference and its subsequent change. If the evidence has expired, ask for clarification.
+Select two to four chronologically ordered frames, including the newest. Use one video block and `videos=[frames]` with a maximum long edge of 704 pixels for whole frames. Address verification uses a higher-resolution toolbar region from the same frames. The [pinned processor](https://huggingface.co/microsoft/Mage-VL/blob/d88b153285f1633a61b2f693c59c8576693af185/video_processing_mage_vl.py) assumes a one-second interval for PIL inputs. The adapter supplies actual relative source times before the processor expands the video prompt. Never duplicate frames to satisfy the minimum. The idle gate uses inexpensive changes and optional OCR hints to decide when a summary is useful.
 
-Start with an 8,192-token fast input budget and a 10-second ring of compressed screen frames. Give the fast model at most two historical thumbnails, a current overview and a detail crop. Cap planner input at 16,384 tokens or the backend's usable input limit, whichever is smaller. Include relevant facts, matching skills and permitted keyframes by ID. Evict old images before goal text or pending effects. Mark recalled frames as historical so they cannot authorize a click on the current screen.
-
-The [pinned Mage-VL processor](https://huggingface.co/microsoft/Mage-VL/blob/d88b153285f1633a61b2f693c59c8576693af185/video_processing_mage_vl.py) assigns successive integer seconds to predecoded video frames. For irregular sampling, send ordered **image** blocks with explicit times and crop coordinates. A local processor check with two 512 × 288 images and one 768 × 432 image yielded 624 visual tokens. This checks packing only. Test timestamp comprehension and small-text recognition separately.
+For each proposed action the executor pins the clip’s last frame and checks the next fresh capture before input. The final pre-dispatch image becomes the anchor for a result clip. Collect at least two frames whose capture began after the dispatch receipt. A screenshot comparison can reject a stale proposal or a no-effect result, but it cannot report success.
 
 ### 3. Decide when to engage the fast model
 
@@ -200,26 +169,38 @@ Use the fast model's existing tokenizer, constrained output and one short propos
 
 The worker decodes from an immutable prefix. Replace the current blocking generation boundary with incremental decoding and a cancellation check between tokens. Accept only complete, schema-valid outputs. Playback of one clause can overlap decoding the next proposal. New observations affect the next decode or cancel the current one. An old GPU call may finish after cancellation. Its results must be discarded.
 
-### 5. Plan asynchronously and reject stale advice
+### 5. Plan first, then verify and revise
 
-For live interaction, the planner wakes on a multi-step goal, a help request, a missing expected result or fresh post-action evidence. It reads a snapshot up to a specific sequence number. It can request more historical evidence or propose a short structured plan. It cannot speak, dispatch GUI events or directly edit the fast model's context.
+[ExecutionPlan](nanomage/execution.py) stores a per-run JSON document with a unique ID. The fast model proposes objectives with operation names. The runner uses a fresh clip to produce each concrete action. The queue is distinct from the SQLite FIFO of user goals. SQLite mirrors the plan for the dashboard. The [file editing contract](README.md#inspect-or-edit-an-execution-plan) explains ownership and revision handling.
+
+Initial plans and conversational corrections share a structured decoder and a coverage check. When both mouse and keyboard are available, Mage-VL chooses a keyboard workflow or the full action vocabulary. A keyboard plan can include shortcuts, text and individual keys. Each new step gets an ID and an expected visible result. A clarification preserves the previous receipt, so an unverified input stays blocked even if unrelated pixels change.
+
+For a new interactive request with multiple keyboard tasks, Mage-VL can first identify each task using the user's own words. The controller accepts only an ordered, verbatim partition of the request. Quoted text stays together. The model proposes a group of steps per task and independently matches each group to its requested outcome. The controller accepts the combined plan only when every group matches, under one action budget and one run ID. Each group's final visible result becomes a success criterion. The runner resolves single shortcuts from the task's original wording and fresh video when the target is visible. The `task_coverage` trace records task numbers, operations and review results.
+
+If the initial coverage check rejects a draft, the fast model gets one more attempt. With full input available, it can propose a keyboard alternative to a rejected general plan or decline if the user requires pointing. It checks prerequisites and the predicted final state separately against the original request. The discarded draft cannot supply new requirements. When coverage remains unconfirmed, the interactive worker keeps the goal open for clarification. A malformed or externally modified plan still goes through the controller's validation checks.
+
+After an unsuccessful run, Mage-VL can classify a new message as an explicit retry. The queue keeps the original user request, subsequent user corrections and unsuccessful click positions with the new job. It preserves pause state and starts a fresh plan on current video. A retry with earlier typing, submission, partial input or confirmed progress requires clarification. Assistant replies never supply action arguments.
+
+The controller checks the plan version after inference and again at dispatch. If the version changed, it observes again. It records actual receipts separately from visual assessments. Completed work is preserved across revisions. With budget remaining the fast model can replace unfinished steps after insufficient progress. Canceled or finished runs reject late slow-model edits.
+
+The initial complexity heuristic recognizes compound requests containing words such as “then”, “and” or “until”. Each context refresh runs independently. Only the following two fields are accepted from a slow model.
 
 ```json
 {
-  "kind": "plan",
-  "plan_id": "p7",
-  "basis": {"seq": 81, "goal_rev": 3, "epoch": 5, "effect_rev": 1},
-  "evidence": ["utterance-4-final", "frame-68"],
-  "subgoal": "Open the completed export preview",
-  "requires": ["export complete", "preview control visible"],
-  "success": "preview shows the exported filename",
-  "fallback": "ask which export if multiple results match"
+  "context": "The requested export should be reviewed after it opens.",
+  "subgoals": ["Locate the export", "Review its preview"]
 }
 ```
 
-The runtime assigns a monotonically increasing request ID to each planner job and stamps its input basis. Append every result to the timeline. Only the latest request for the active goal can supply a plan. Check its goal, interruption epoch, effect revision and evidence IDs. The fast model must confirm the stated preconditions against fresh visual evidence. If unsure, it must ask or reobserve. An unrelated screen refresh alone does not invalidate a plan. Recheck validity before executing a dependent effect.
+The optional planner receives the goal, recent text events and the current plan snapshot. Its response updates the context field only if the run and revision are current. Manual context and queue edits are subject to the same schema and ownership checks. Planning text cannot change the goal, permissions or confirmed history.
 
-After an effect the planner returns `VERIFIED`, `REPLAN` or `UNKNOWN` with supporting evidence. The fast model may describe confirmed progress. If verification times out, it can ask or wait. It cannot infer success from silence or repeat an uncertain click. Keep one active plan per goal, discard superseded requests and cap retries at one per failed subgoal before clarification.
+Mage-VL first compares the validated pre-action frame with at least two newer frames. For a pending or uncertain result, the controller keeps the original frame as evidence and can collect two more clips without resending input. Each follow-up asks Mage-VL to describe the fresh video before judging the expected result. An unchanged image can veto a claim of success. A rejected replacement leaves the prior plan intact.
+
+After the last step, Mage-VL checks the goal separately. When the success criteria include intermediate results, the controller credits one matching criterion per verified step and asks Mage-VL to check every remaining criterion in the latest video. This allows a temporary dialog to close before the final check. An independent fixture can veto success.
+
+[Structured decoding](nanomage/structured.py) constrains the local model's token choices for plans, checks and edits. The parser independently checks object fields, duplicate keys, lengths, operation permissions and pending step IDs. The [recovery controller](nanomage/recovery.py) uses a bounded series of observations for a single receipt, with separate step and goal evidence. Only verified transitions may advance the plan or finish the run.
+
+A repair can request `insert_before`, `insert_after`, `replace`, `remove`, `replan_remaining` or `ask_user`. The controller validates the resulting tail against the requested outcomes and checks the plan revision before accepting it. The optional supervisor receives a filtered snapshot of the failed state. A second repair attempt can wait up to one second for current advice. Stale advice is discarded. Diagnostics live beside the plan and raw media and model output are opt-in.
 
 ### 6. Interrupt and commit safely
 
@@ -239,8 +220,8 @@ The **event log** records what happened. **Knowledge memory** records what is kn
 
 Keep a compact **text history** for everyday planning. The in-memory stream can contain hundreds of frames and thousands of audio blocks. Persist a change when it provides new evidence for choosing an action, recovering from an error, revising a goal or verifying a result. A separate opt-in media archive supports detailed debugging and training.
 
-- **Screen** · Check at most once per second, with a forced comparison after an action receipt. Compare 160 × 90 grayscale thumbnails. Run Apple Vision on macOS when at least 24 pixels change by more than 16 gray levels or a smaller change persists for five seconds. Use label changes as optional evidence. A new label, a forced check or a change of at least 144 pixels can trigger Mage-VL. Supply the current and previous selected screenshots, each capped at 960 pixels on its long edge. Suppress duplicate descriptions and no-change responses.
-- **Model output** · Save the observation with the model name and source sequence IDs. Store goal-conditioned suggestions separately from commands submitted to the executor. The live worker keeps only the newest pending observation and suppresses suggestions invalidated by an interruption or a changed screen. The compact log currently tracks input availability. Timing-policy training will also need measured decision completion and delivery times.
+- **Video** · During idle monitoring, use small grayscale differences and optional OCR for low-cost selection. Force video analysis on each decision and after every dispatch. Record frame sequence IDs and short descriptions. Keep native action receipts separate from the fast VLM's assessment.
+
 - **Speech** · The optional local Whisper pass uses mono 16 kHz audio in blocks of up to eight seconds. Discard near-silence, non-speech markers and low-confidence estimates. Log the estimated words with their source time and the last input sequence consumed. This is batch transcription for history. The interrupt handler must use live voice detection independently.
 - **Operations** · Preserve action proposals, dispatch outcomes, interruptions, gaps and final task messages. Keep action IDs to link causes and results. Omit typed literals from proposal records. Never infer an executed action from pixels alone.
 - **Storage** · Use UTF-8 JSON Lines or a text-only SQLite file for planning. No media payloads go into this log. A full archive is a separate explicit choice. Logs and recordings have independent retention.
@@ -312,8 +293,8 @@ Start with scripted sandbox demonstrations and human corrections. Vary UI layout
 | Component | Inputs and labels | Initial update |
 | --- | --- | --- |
 | Fast timing head | Causal snapshots at eligible ticks. Label acceptable intervals for `START`, `REVISE` and `CONSULT`, plus real `WAIT` negatives. | Hold the underlying models fixed. Train the recurrent head with class-balanced cross-entropy and calibrate false wake rate on full sessions. |
-| Fast interaction model | Accepted short speech, grounded action payloads and recovery responses conditioned on the plan actually available. | Train low-rank adapters on the decoder. Mask input tokens, runtime metadata and canceled or rejected targets. Keep valid spoken prefixes when alignment is known. |
-| Trainable local planner | Snapshot at request time, expert subgoal, skill selection and success test. Train verification from later snapshots that already contain the effect. | Train separate adapters on structured plan and verification fields. Mask runtime-stamped IDs. Use outcome labels to select good examples without leaking future observations. |
+| Fast interaction model | Event descriptions, grounded actions, before/after verification verdicts and recovery responses conditioned on the advice actually available. | Train low-rank adapters on the decoder. Mask input tokens, runtime metadata and canceled or rejected targets. Keep valid spoken prefixes when alignment is known. |
+| Trainable local planner | The context available at request time, relevant facts and expert subgoals. | Train separate adapters on structured planning and context fields. Mask runtime-stamped IDs. Use outcome labels to select good examples without leaking future observations. |
 
 Keep forced pauses, dropped work and busy-worker ticks distinct from voluntary silence. A canceled plan can be correct for its original input. Use stale arrivals to train and test coordination without labeling every interrupted answer as wrong. Mix in predicted plans and ASR errors after clean demonstrations so the fast model learns to challenge bad advice.
 
@@ -355,6 +336,6 @@ Measure p50 and p95 on the target Mac with the planner idle and busy. The first 
 
 Track verified completion, wrong-target clicks, missed requests, unsolicited utterances per quiet minute, planner acceptance rate, peak memory, queue delay, network latency and API cost per verified task.
 
-Use an original export-preview sandbox for training. Reserve [Skydive-Arena](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/skydive-arena/README.md) B1 *That* for spoken references, C1 *Stop* for selective inhibition and C2 *Studio* for collaborative edits once drag is supported. Keep official evaluation tasks out of training.
+Use an original export-preview sandbox for training. Reserve [Skydive-Arena](https://github.com/MiG-NJU/MiniSkydive/blob/3979e60fe35ad90b97a7f3c2ac1d9ec3cab85453/skydive-arena/README.md) B1 *That* for spoken references, C1 *Stop* for selective inhibition and C2 *Studio* for collaborative edits when evaluating drag. Keep official evaluation tasks out of training.
 
-**Next milestone** · Connect a scripted slow planner to the fast model and test stale advice before enabling a remote API. Compare remote, shared Mage-VL and separate local profiles on the same tasks. Measure the benefit of fact and skill retrieval before collecting training data.
+**Next milestone** · Compare video-only decisions against asynchronously enriched decisions on matched tasks. Measure stale advice rejection, visual verification errors and input latency with delayed, failed and successful planners.

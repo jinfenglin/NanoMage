@@ -7,6 +7,7 @@ from contextlib import ExitStack
 
 from .latency import mage_trial
 from .mage import MageVL
+from .video import VideoStream
 
 WIDTH, HEIGHT = 800, 588
 BOARD = 448
@@ -107,6 +108,7 @@ def run_trials(args, test, timeline, view, draw, pump, window):
         if args.mage:
             model = MageVL(args.device)
             worker = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            stream = stack.enter_context(VideoStream(window, timeline))
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             output = stack.enter_context(args.output.open("x", encoding="utf-8"))
@@ -117,7 +119,7 @@ def run_trials(args, test, timeline, view, draw, pump, window):
                 test.present(timeline.elapsed())
                 if args.mage:
                     window.click = None
-                    mage_trial(test, window, timeline, model, worker, pump)
+                    mage_trial(test, window, timeline, model, worker, pump, stream)
                 else:
                     while view.click is None and not test.expired(timeline.elapsed()):
                         pump(0.01)

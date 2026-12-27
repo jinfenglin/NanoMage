@@ -119,8 +119,23 @@ def run(capture, live, describe, seconds, limit):
     # Keep draining a live source during inference. Never queue stale windows.
     pending = None
     submitted = 0
+    last_frame = None
+    last_time = None
     with ThreadPoolExecutor(max_workers=1) as worker:
         for timestamp, frames in windows(capture, live, seconds):
+            # Keep the 1 Hz cadence for one-second windows and short file tails.
+            # A real adjacent sample supplies context, never a duplicated image.
+            end = timestamp + len(frames) - 1
+            if (
+                len(frames) == 1
+                and last_time == timestamp - 1
+                and frames[0].size == last_frame.size
+            ):
+                frames = [last_frame, *frames]
+                timestamp = last_time
+            last_frame, last_time = frames[-1], end
+            if len(frames) < 2:
+                continue
             if pending is not None:
                 if live and not pending.done():
                     print(f"Skipping {timestamp}s while Mage-VL is busy.", file=sys.stderr)
@@ -132,6 +147,8 @@ def run(capture, live, describe, seconds, limit):
                 break
         if pending is not None:
             pending.result()
+        elif not submitted:
+            raise ValueError("Video needs two consecutive sampled frames for Mage-VL.")
 
 
 def main():

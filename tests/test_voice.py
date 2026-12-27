@@ -83,6 +83,7 @@ class VoiceServiceTests(unittest.TestCase):
             execute=True,
             device="auto",
             record=None,
+            planner="memory",
             listen_seconds=2,
             max_steps=2,
             timeout=20,
@@ -137,7 +138,7 @@ with s.claim(SimpleNamespace(demo=True, window=None, wake='computer',execute=Fal
         self.assertEqual(self.session.status(), {"state": "off"})
         self.assertEqual(children[0].wait(timeout=2), 0)
 
-    def test_new_speech_while_acting_replaces_goal(self):
+    def test_new_speech_while_acting_freezes_dispatch_until_routed(self):
         mic = Mock(active=True)
         stream = Mock()
 
@@ -156,7 +157,8 @@ with s.claim(SimpleNamespace(demo=True, window=None, wake='computer',execute=Fal
             self.assertFalse(kwargs["stop_requested"]())
             if len(commands) == 1:
                 stream.listener.epoch += 1
-                self.assertTrue(kwargs["stop_requested"]())
+                self.assertTrue(kwargs["inbox"].pending())
+                self.assertFalse(kwargs["stop_requested"]())
                 stream.listener.utterances.put((1, time.monotonic(), bytes(16000)))
                 return {"status": "interrupted"}
             stream.listener.closed.set()
@@ -166,13 +168,19 @@ with s.claim(SimpleNamespace(demo=True, window=None, wake='computer',execute=Fal
         backend.escape_pressed.return_value = False
 
         recognize = Mock(side_effect=[[(0, "Computer scroll down")], [(0, "Computer scroll up")]])
-        with patch("nanomage.native.backend", return_value=backend), patch(
+        with patch("nanomage.voice.MageVL.route_message", return_value="new"), patch(
+            "nanomage.voice.VideoStream"
+        ) as video, patch("nanomage.native.backend", return_value=backend), patch(
             "sounddevice.RawInputStream", side_effect=start
-        ), patch("nanomage.voice.load_transcriber", return_value=recognize), patch(
+        ), patch(
+            "nanomage.voice.load_transcriber", return_value=recognize
+        ), patch(
             "nanomage.voice.run_loop", side_effect=act
         ), self.session.claim(
             self.args
         ):
+            video.return_value.__enter__.return_value.take.return_value = (object(), None)
+            video.return_value.__enter__.return_value.snapshot.return_value = None
             serve(self.args, self.session)
         self.assertEqual(commands, ["scroll down", "scroll up"])
         self.assertFalse(mic.active)

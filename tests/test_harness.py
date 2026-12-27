@@ -105,6 +105,49 @@ class MediaTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin", "ScreenCaptureKit startup")
 class MacWindowStartupTest(unittest.TestCase):
+    def test_input_permission_pane_and_host(self):
+        from nanomage import macos
+
+        for version, name in [
+            ((26, 4), "Accessibility"),
+            ((27, 2), "Device Control and Data Access"),
+            ((27, 3), "System & App Protection Override"),
+        ]:
+            self.assertEqual(macos._input_pane(version), name)
+        with (
+            patch.object(macos.q, "CGPreflightPostEventAccess", return_value=False),
+            patch.object(macos.q, "CGRequestPostEventAccess", return_value=False) as request,
+            patch.object(macos, "_host_name", return_value="Example Editor"),
+        ):
+            with self.assertRaisesRegex(PermissionError, "Example Editor"):
+                macos.require_input()
+            request.assert_called_once_with()
+
+    def test_input_permission_rechecked_after_request(self):
+        from nanomage import macos
+
+        with (
+            patch.object(macos.q, "CGPreflightPostEventAccess", side_effect=[False, True, True]),
+            patch.object(macos.q, "CGRequestPostEventAccess") as request,
+        ):
+            macos.require_input()
+            macos.require_input()
+            request.assert_called_once_with()
+
+    def test_revoked_input_permission_never_prompts_or_dispatches(self):
+        from nanomage import macos
+
+        with (
+            patch.object(macos.q, "CGPreflightPostEventAccess", return_value=False),
+            patch.object(macos.q, "CGRequestPostEventAccess") as request,
+            patch.object(macos.q, "CGEventPostToPid") as post,
+            self.assertRaises(PermissionError),
+        ):
+            window = macos.MacWindow.__new__(macos.MacWindow)
+            window.dispatch({"op": "click", "point": (4, 2)}, lambda fn: fn())
+        request.assert_not_called()
+        post.assert_not_called()
+
     def test_appkit_initialized_before_window_filter(self):
         from nanomage import macos
 
@@ -231,7 +274,7 @@ class DesktopTest(unittest.TestCase):
                 dict(op="type", text="Hi"),
             ]:
                 window.dispatch(resolve(cmd, (0, 0, 200, 100)), lambda send, release=False: send())
-            self.assertEqual(post.call_count, 15)
+            self.assertEqual(post.call_count, 13)  # "Hi" uses one Unicode event pair.
 
 
 if __name__ == "__main__":

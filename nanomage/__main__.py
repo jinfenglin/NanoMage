@@ -11,10 +11,12 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 from uuid import uuid4
 
-from .desktop import Desktop, resolve
+from .actions import CONTROL, KEYBOARD, LAUNCH, OVERLAY, resolve
+from .desktop import Desktop
 from .events import Event, Timeline, read_events
 from .history import History, load_transcriber, read_log
-from .mage import MageVL, screen_image
+from .mage import MageVL
+from .planning import DEFAULT_PLANNER, PROFILES, check_astra, planner_for
 from .media import live, replay
 from .sandbox import PreviewSandbox
 from .native import backend as native_backend, review_window
@@ -77,6 +79,7 @@ def make_history(args, path):
         path,
         transcribe=load_transcriber() if getattr(args, "transcribe", False) else None,
         model=model,
+        planner=planner_for(args.planner) if args.goal else None,
         goal=args.goal,
         suggest=bool(args.goal and args.command in ("summarize", "replay", "live")),
         background=args.command == "live" or getattr(args, "realtime", False),
@@ -86,27 +89,36 @@ def make_history(args, path):
 def run_goal(args, timeline, history, window):
     """One bounded decision. Only the isolated fixture can execute model output."""
     sandbox = isinstance(window, PreviewSandbox)
-    desktop = Desktop(window, timeline, execute=sandbox)
-    frame = desktop.observe()
-    summary = history.last_summary
-    action = history.model.propose(screen_image(frame), args.goal, summary)
-    result = {"screen": summary, "action": action}
-    if action["op"] == "noop" or (sandbox and action["op"] != "click"):
-        result["status"] = "noop" if action["op"] == "noop" else "unsupported_in_sandbox"
-        timeline.publish(Event("verification", timeline.elapsed(), {"text": result["status"]}))
-    else:
-        receipt = desktop.perform(str(uuid4()), frame, action, model="Mage-VL")
-        result["status"] = receipt.meta["status"]
-        if sandbox:
-            # The fixture's own state verifies the effect. A caption cannot authorize a retry.
-            result["preview_open"] = window.opened
-            after = desktop.observe()
-            result["after"] = (
-                history.last_summary if history.last_summary_seq == after.seq else None
-            )
-            message = "Preview opened" if window.opened else "Preview stayed closed"
-            timeline.publish(Event("verification", timeline.elapsed(), {"text": message}))
+    from .runner import run_loop
+
+    result = {}
+    outcome = run_loop(
+        window,
+        timeline,
+        history,
+        args.goal,
+        execute=sandbox,
+        max_steps=1,
+        verified=(lambda: window.opened) if sandbox else None,
+        report=result,
+        plan_file=args.plan_file,
+        diagnostics=args.diagnostics,
+        diagnostic_frames=args.diagnostic_frames,
+    )
+    result.setdefault("status", outcome["status"])
+    if sandbox:
+        result["preview_open"] = window.opened
+        result["verification"] = outcome["status"]
     print(json.dumps(result, ensure_ascii=False))
+
+
+def _target(backend, args):
+    return backend.Screen(args.screen) if args.screen is not None else backend.Window(args.window)
+
+
+def _check_escape(backend):
+    if backend.escape_pressed():
+        raise InterruptedError()
 
 
 def run_desktop(args, stack, timeline, history):
@@ -120,12 +132,16 @@ def run_desktop(args, stack, timeline, history):
     else:
         if args.execute:
             backend.require_input()
-        window = backend.Window(args.window)
+        window = _target(backend, args)
         stop_requested = backend.escape_pressed
         if args.execute:
             print(
-                f"Focus {window.app} window {window.id} in {args.delay:g}s. "
-                f"Up to {args.max_steps} actions. Switch focus or hold Escape to stop.",
+                (
+                    f"Display {window.id} · hide the dashboard within {args.delay:g}s. "
+                    if args.screen is not None
+                    else f"Focus {window.app} window {window.id} in {args.delay:g}s. "
+                )
+                + f"Up to {args.max_steps} actions. Hold Escape to stop.",
                 file=sys.stderr,
                 flush=True,
             )
@@ -139,8 +155,12 @@ def run_desktop(args, stack, timeline, history):
         max_steps=args.max_steps,
         timeout=args.timeout,
         allow_keyboard=args.allow_keyboard,
+        allow_address=args.allow_address,
         stop_requested=stop_requested,
         verified=verified,
+        plan_file=args.plan_file,
+        diagnostics=args.diagnostics,
+        diagnostic_frames=args.diagnostic_frames,
     )
     print(json.dumps(result), flush=True)
     if result["status"] not in ("verified", "model_reports_done", "dry_run"):
@@ -148,6 +168,9 @@ def run_desktop(args, stack, timeline, history):
 
 
 def run(args):
+    if args.command == "planner-check":
+        check_astra()
+        return
     if args.command == "ui":
         from .dashboard import launch
 
@@ -188,6 +211,14 @@ def run(args):
         if not args.no_open:
             webbrowser.open(dest.as_uri())
         return
+    if args.command == "screens":
+        displays = list(native_backend().screens())
+        if not displays:
+            print("No active displays. Wake or reconnect a display and try again.", file=sys.stderr)
+        for item in displays:
+            x, y, w, h = item["bounds"]
+            print(item["id"], item["name"], f"{w} × {h} at ({x}, {y})")
+        return
     if args.command == "windows":
         backend = native_backend()
         backend.require_screen()
@@ -200,11 +231,11 @@ def run(args):
 
     with ExitStack() as stack:
         if args.command == "live":
-            if args.window is None and args.camera is None and not args.mic:
-                raise ValueError("Select --window ID, --camera INDEX or --mic")
+            if args.window is None and args.screen is None and args.camera is None and not args.mic:
+                raise ValueError("Select --screen ID, --window ID, --camera INDEX or --mic")
             video = None
-            if args.window is not None:
-                video = native_backend().Window(args.window)
+            if args.window is not None or args.screen is not None:
+                video = _target(native_backend(), args)
             if args.camera is not None:
                 video = camera_source(args.camera, stack)
             if args.mic and sys.platform == "darwin":
@@ -217,7 +248,7 @@ def run(args):
 
         def on_event(event):
             # The desktop loop schedules vision work off the UI thread.
-            if args.command != "run" or event.kind != "video":
+            if event.kind != "video" or args.command not in ("run", "sandbox", "gui"):
                 history.accept(event)
 
         timeline = stack.enter_context(
@@ -254,9 +285,7 @@ def run(args):
             )
         elif args.goal and args.command in ("sandbox", "gui"):
             window = (
-                PreviewSandbox()
-                if args.command == "sandbox"
-                else native_backend().Window(args.window)
+                PreviewSandbox() if args.command == "sandbox" else _target(native_backend(), args)
             )
             run_goal(args, timeline, history, window)
         elif args.command == "sandbox":
@@ -281,15 +310,30 @@ def run(args):
                 app.opened,
             )
         elif args.command == "gui":
-            window = native_backend().Window(args.window)
-            desktop = Desktop(window, timeline, execute=args.execute)
+            backend = native_backend()
+            window = _target(backend, args)
+            desktop = Desktop(
+                window,
+                timeline,
+                execute=args.execute,
+                allow_keyboard=args.allow_keyboard or not args.execute,
+                allow_launch=args.allow_launch,
+                guard=lambda: _check_escape(backend),
+            )
+            stack.callback(desktop.close)
             if args.execute:
+                backend.require_input()
                 print(
-                    f"Focus window {args.window} within {args.delay}s. Ctrl+C cancels.",
+                    f"Input starts in {args.delay}s. Ctrl+C cancels.",
                     file=sys.stderr,
                 )
                 time.sleep(args.delay)
             receipt = desktop.perform(str(uuid4()), desktop.observe(), args.action)
+            if desktop.overlay:
+                for _ in range(50):
+                    if backend.escape_pressed():
+                        break
+                    time.sleep(0.05)
             print(json.dumps(receipt.meta))
             if receipt.meta["status"] not in ("dry_run", "dispatched"):
                 raise SystemExit(1)
@@ -300,6 +344,7 @@ def run(args):
 def main():
     cli = argparse.ArgumentParser(prog="python -m nanomage", description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
+    sub.add_parser("planner-check", help="Test Astra on a synthetic task without desktop access")
     ui = sub.add_parser("ui", help="Open the local NanoMage dashboard and command queue")
     ui.add_argument(
         "--port", type=int, default=0, help="Local port, chosen automatically by default"
@@ -308,6 +353,7 @@ def main():
         "--no-open", action="store_true", help="Print the dashboard URL without opening a browser"
     )
     sub.add_parser("windows", help="List visible desktop windows and their IDs")
+    sub.add_parser("screens", help="List displays and their desktop coordinates")
     latency = sub.add_parser("latency", help="Measure time to click a lit cell")
     latency.add_argument("--size", type=int, default=4, help="Cells per side (2–8, default 4)")
     latency.add_argument("--trials", type=int, default=10, help="Scored targets after warm-up")
@@ -341,7 +387,8 @@ def main():
     sources.add_argument("--camera", type=int)
     stream.add_argument("--mic", action="store_true")
     gui = sub.add_parser("gui", help="Validate one window action, dry-run by default")
-    gui.add_argument("--window", type=int, required=True)
+    gui_target = gui.add_mutually_exclusive_group(required=True)
+    gui_target.add_argument("--window", type=int)
     gui.add_argument("--action", type=json.loads, help="One manually specified JSON action")
     gui.add_argument("--execute", action="store_true", help="Send real input to the focused target")
     gui.add_argument(
@@ -371,36 +418,76 @@ def main():
         "--background", action="store_true", help="Detach after confirming microphone startup"
     )
     voice.add_argument(
-        "--execute", action="store_true", help="Allow clicks and scrolls. Default previews only"
+        "--execute", action="store_true", help="Enable native desktop input. Default previews only"
     )
     voice.add_argument(
-        "--listen-seconds", type=float, default=600, help="Maximum listener lifetime (default 600)"
+        "--listen-seconds",
+        type=float,
+        default=600,
+        help="Session lifetime, 0 until stopped (default 600)",
     )
     voice.add_argument("--max-steps", type=int, default=3, help="Action budget per command")
     voice.add_argument("--timeout", type=float, default=60, help="Action deadline per command")
     voice.add_argument("--device", choices=("auto", "mps", "cuda", "cpu"), default="auto")
     voice.add_argument("--record", type=Path, help="Opt in to a compact goal and action history")
-    desktop = sub.add_parser(
-        "run", help="Observe and act on a single desktop window, dry-run by default"
-    )
+    desktop = sub.add_parser("run", help="Operate on one window or display, dry-run by default")
     target = desktop.add_mutually_exclusive_group(required=True)
     target.add_argument("--window", type=int, help="Window ID from the windows command")
+    for group in (sources, gui_target, voice_target, target):
+        group.add_argument("--screen", type=int, help="One display ID from the screens command")
     target.add_argument(
         "--demo", action="store_true", help="Open the disposable two-step review window"
     )
     desktop.add_argument(
         "--execute", action="store_true", help="Enable autonomous input to the selected target"
     )
-    desktop.add_argument(
-        "--allow-keyboard",
+    for cmd in (desktop, voice, gui):
+        cmd.add_argument(
+            "--allow-keyboard",
+            action="store_true",
+            help="Allow typing, keys and shortcuts on the selected target",
+        )
+    gui.add_argument(
+        "--allow-launch",
         action="store_true",
-        help="Also allow keys and literal text from the goal",
+        help="Permit a manually specified open_app or open_url action on a display",
     )
+    for cmd in (desktop, sandbox, gui):
+        cmd.add_argument(
+            "--plan-file",
+            type=Path,
+            help="New editable execution plan (default .cache/plans/<run>/plan.json)",
+        )
+    for cmd in (desktop, sandbox, gui, voice):
+        cmd.add_argument(
+            "--diagnostics",
+            action="store_true",
+            help="Include raw local model responses in private plan logs",
+        )
+        cmd.add_argument(
+            "--diagnostic-frames",
+            action="store_true",
+            help="Save model input frames in the private plan directory",
+        )
+    voice.add_argument("--plan-dir", type=Path, help="Directory for per-command execution plans")
+    for cmd in (desktop, voice):
+        cmd.add_argument(
+            "--allow-address",
+            action="store_true",
+            help="Allow typed goals to fill the foreground browser address bar without Enter",
+        )
     desktop.add_argument("--max-steps", type=int, default=3, help="Action limit (1-12, default 3)")
     desktop.add_argument(
         "--timeout", type=float, default=60, help="Stop issuing actions after this many seconds"
     )
     desktop.add_argument("--delay", type=float, default=5, help="Time to focus the selected window")
+    for cmd in (summary, file, stream, gui, sandbox, desktop, voice):
+        cmd.add_argument(
+            "--planner",
+            choices=PROFILES,
+            default=DEFAULT_PLANNER,
+            help="Slow planner (default OpenAI Astra). Use memory for local-only planning.",
+        )
     for cmd in (summary, file, stream, gui, sandbox, desktop):
         cmd.add_argument("--goal", help="Ask Mage-VL for a next action")
         cmd.add_argument("--device", choices=("auto", "mps", "cuda", "cpu"), default="auto")
@@ -429,25 +516,52 @@ def main():
             help="Explicitly keep full captured media and events in a new SQLite archive",
         )
     args = cli.parse_args()
+    if getattr(args, "screen", None) is not None:
+        if args.screen <= 0:
+            cli.error("Use a positive display ID from 'nanomage screens'")
+    if getattr(args, "allow_launch", False) and args.screen is None:
+        cli.error("--allow-launch requires a display target")
+    if getattr(args, "allow_keyboard", False) and getattr(args, "demo", False):
+        cli.error("The demo is mouse-only")
+    if args.command == "gui" and isinstance(args.action, dict):
+        op = args.action.get("op")
+        if not isinstance(op, str) or op in CONTROL | {"mouse_down", "mouse_up"}:
+            cli.error("Use run for multi-step operations")
+        if (
+            args.screen is not None
+            and op in KEYBOARD | {"press"}
+            and args.execute
+            and not args.allow_keyboard
+        ):
+            cli.error("Display keyboard input requires --allow-keyboard")
+        if op in LAUNCH and not args.allow_launch:
+            cli.error("Launching requires --screen and --allow-launch")
+        if op in OVERLAY and args.screen is None:
+            cli.error("Annotations require --screen")
+    if getattr(args, "allow_address", False) and getattr(args, "demo", False):
+        cli.error("Address typing requires a browser window or display")
     if args.command == "ui" and not 0 <= args.port <= 65535:
         cli.error("--port must be in the range 0–65535")
     if args.command == "voice":
         if args.control:
             if (
                 args.window is not None
+                or args.screen is not None
                 or args.demo
                 or args.background
                 or args.execute
+                or args.allow_address
+                or args.allow_keyboard
                 or args.record
             ):
                 cli.error("Use 'voice status' or 'voice stop' separately from launch options.")
-        elif not args.demo and args.window is None:
-            cli.error("Select --demo or --window ID for voice control")
+        elif not args.demo and args.window is None and args.screen is None:
+            cli.error("Select --demo, --screen ID or --window ID for voice control")
         if not args.wake.strip() or not args.wake.isprintable():
             cli.error("Use a nonempty wake phrase")
         args.wake = " ".join(args.wake.split())
         if (
-            not 0 < args.listen_seconds < math.inf
+            not 0 <= args.listen_seconds < math.inf
             or not 1 <= args.max_steps <= 12
             or not 0 < args.timeout < math.inf
         ):
@@ -465,7 +579,7 @@ def main():
 
             args.goal = DEMO_GOAL
         elif not args.goal:
-            cli.error("--window requires a --goal for run")
+            cli.error("A window or screen requires a --goal for run")
         if not 1 <= args.max_steps <= 12 or not 0 < args.timeout < math.inf:
             cli.error("Use 1–12 steps and a finite positive --timeout")
     if getattr(args, "goal", None) is not None:
@@ -475,8 +589,8 @@ def main():
             cli.error("--goal requires Mage-VL. Omit --summary ocr.")
         if args.command == "gui" and (args.action is not None or args.execute):
             cli.error("Model-generated GUI actions are preview-only. Use --goal by itself.")
-        if args.command == "live" and args.window is None:
-            cli.error("Live GUI proposals need a --window source.")
+        if args.command == "live" and args.window is None and args.screen is None:
+            cli.error("Live GUI proposals need a --window or --screen source.")
     elif args.command == "gui" and args.action is None:
         cli.error("Choose --action or --goal.")
     if getattr(args, "archive", None) and args.archive.suffix.lower() not in (

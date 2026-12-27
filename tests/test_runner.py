@@ -51,7 +51,7 @@ class RunnerTests(unittest.TestCase):
         self.enterContext(redirect_stderr(io.StringIO()))
         self.window = TestWindow()
         self.model = Mock()
-        self.model.goal_met.return_value = False
+        self.model.verify_result.return_value = "progress"
         self.model.next_action.return_value = CLICK
         self.model.summarize.return_value = "Observed"
 
@@ -69,12 +69,12 @@ class RunnerTests(unittest.TestCase):
         with patch.object(cli, "native_backend", return_value=backend), patch.object(
             cli, "MageVL", return_value=self.model
         ), patch.object(History, "_hints", return_value=None):
-            argv = ["nanomage", "run", "--window", "42", "--goal", "Open preview", "--delay", "0"]
+            argv = ["nanomage", "run", "--window", "42", "--goal", "Open preview", "--delay", "0", "--planner", "memory"]
             with patch("sys.argv", argv):
                 cli.main()
             backend.require_input.assert_not_called()
             self.assertFalse(self.window.actions)
-            self.model.goal_met.side_effect = [False, True]
+            self.model.verify_result.return_value = "complete"
             with patch("sys.argv", argv + ["--execute"]):
                 cli.main()
             backend.require_input.assert_called_once()
@@ -85,6 +85,7 @@ class RunnerTests(unittest.TestCase):
             )
 
     def test_two_steps_with_independent_verification(self):
+        self.model.verify_result.side_effect = ["progress", "complete"]
         result = self.loop(verified=lambda: self.window.state == 2, max_steps=2)
         self.assertEqual(result, {"steps": 2, "status": "verified"})
         self.assertEqual(len(self.window.actions), 2)
@@ -99,7 +100,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_step_limit(self):
         self.assertEqual(self.loop(max_steps=1), {"steps": 1, "status": "step_limit"})
-        self.assertEqual(self.model.goal_met.call_count, 2)
+        self.assertEqual(self.model.verify_result.call_count, 1)
         self.assertEqual(self.model.next_action.call_count, 1)
 
     def test_no_effect_no_retry(self):
@@ -156,7 +157,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.loop()["status"], "operation_blocked")
         self.assertFalse(self.window.actions)
 
-    def test_unrequested_text_blocked(self):
-        self.model.next_action.return_value = {"op": "type", "text": "wrong text"}
-        self.assertEqual(self.loop(allow_keyboard=True)["status"], "operation_blocked")
-        self.assertFalse(self.window.actions)
+    def test_keyboard_permission_allows_model_composed_text(self):
+        self.model.next_action.return_value = {"op": "type", "text": "draft"}
+        self.model.verify_result.return_value = "complete"
+        self.assertEqual(self.loop(allow_keyboard=True)["status"], "model_reports_done")
+        self.assertEqual(self.window.actions[0]["text"], "draft")

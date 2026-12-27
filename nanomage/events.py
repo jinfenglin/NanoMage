@@ -11,6 +11,15 @@ from time import monotonic_ns
 from PIL import Image
 
 
+def receipt_details(meta):
+    """Public dispatch metadata shared by the queue, plan, trace and event log."""
+    fields = (
+        "reason", "characters_sent", "characters_total", "scope",
+        "recipient_app", "recipient_pid", "recipient_window", "field_check",
+    )
+    return {key: meta[key] for key in fields if key in meta}
+
+
 def now_us():
     return monotonic_ns() // 1000
 

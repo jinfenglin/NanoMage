@@ -17,6 +17,10 @@ class Rect(c.Structure):
     _fields_ = [(name, LONG) for name in ("left", "top", "right", "bottom")]
 
 
+class LastInputInfo(c.Structure):
+    _fields_ = [("size", DWORD), ("time", DWORD)]
+
+
 class BitmapInfo(c.Structure):
     # BITMAPINFOHEADER for an uncompressed top-down 32-bit image, no palette.
     _fields_ = [
@@ -70,16 +74,25 @@ def api():
     u = c.WinDLL("user32", use_last_error=True)
     g = c.WinDLL("gdi32", use_last_error=True)
     dwm = c.WinDLL("dwmapi", use_last_error=True)
+    kernel = c.WinDLL("kernel32", use_last_error=True)
     callback = c.WINFUNCTYPE(LONG, HANDLE, c.c_ssize_t)
     lib = SimpleNamespace(callback=callback)
+    lib.monitor_callback = c.WINFUNCTYPE(LONG, HANDLE, HANDLE, c.POINTER(Rect), c.c_ssize_t)
 
     def bind(dll, name, result, *args):
         fn = getattr(dll, name)
         fn.argtypes, fn.restype = args, result
         setattr(lib, name, fn)
 
+    bind(kernel, "OpenProcess", HANDLE, DWORD, LONG, DWORD)
+    bind(kernel, "QueryFullProcessImageNameW", LONG, HANDLE, DWORD, c.c_wchar_p, c.POINTER(DWORD))
+    bind(kernel, "CloseHandle", LONG, HANDLE)
     bind(u, "SetThreadDpiAwarenessContext", HANDLE, HANDLE)
     bind(u, "EnumWindows", LONG, callback, c.c_ssize_t)
+    bind(u, "EnumDisplayMonitors", LONG, HANDLE, c.POINTER(Rect), lib.monitor_callback, c.c_ssize_t)
+    bind(u, "GetDC", HANDLE, HANDLE)
+    bind(u, "ReleaseDC", LONG, HANDLE, HANDLE)
+    bind(g, "BitBlt", LONG, HANDLE, LONG, LONG, LONG, LONG, HANDLE, LONG, LONG, DWORD)
     bind(u, "GetWindowThreadProcessId", DWORD, HANDLE, c.POINTER(DWORD))
     bind(u, "GetAncestor", HANDLE, HANDLE, DWORD)
     bind(u, "GetClassNameW", LONG, HANDLE, c.c_wchar_p, LONG)
@@ -90,6 +103,8 @@ def api():
         bind(u, name, LONG, HANDLE)
     bind(dwm, "DwmGetWindowAttribute", LONG, HANDLE, DWORD, c.POINTER(DWORD), DWORD)
     bind(u, "GetForegroundWindow", HANDLE)
+    bind(u, "GetLastInputInfo", LONG, c.POINTER(LastInputInfo))
+    bind(u, "SetForegroundWindow", LONG, HANDLE)
     bind(u, "GetAsyncKeyState", c.c_short, LONG)
     bind(u, "WindowFromPoint", HANDLE, Point)
     bind(u, "SetCursorPos", LONG, LONG, LONG)
@@ -121,10 +136,10 @@ def check(result, operation):
     return result
 
 
-def capture(hwnd, width, height):
-    """Ask only the selected HWND to paint its client area. Never grab the desktop."""
+def capture(hwnd, width, height, *, origin=None):
+    """Use PrintWindow for a window, or BitBlt for one explicit monitor rectangle."""
     lib = api()
-    if lib.IsHungAppWindow(hwnd):
+    if origin is None and lib.IsHungAppWindow(hwnd):
         raise RuntimeError("The selected window is not responding")
     dc = check(lib.CreateCompatibleDC(None), "CreateCompatibleDC")
     bitmap = previous = None
@@ -137,7 +152,14 @@ def capture(hwnd, width, height):
         )
         previous = check(lib.SelectObject(dc, bitmap), "SelectObject")
         # PW_CLIENTONLY | PW_RENDERFULLCONTENT
-        check(lib.PrintWindow(hwnd, dc, 3), "PrintWindow")
+        if origin is None:
+            check(lib.PrintWindow(hwnd, dc, 3), "PrintWindow")
+        else:
+            screen = check(lib.GetDC(None), "GetDC")
+            try:
+                check(lib.BitBlt(dc, 0, 0, width, height, screen, *origin, 0x40CC0020), "BitBlt")
+            finally:
+                lib.ReleaseDC(None, screen)
         check(lib.GdiFlush(), "GdiFlush")
         data = c.string_at(pixels, width * height * 4)
         return Image.frombytes("RGB", (width, height), data, "raw", "BGRX")

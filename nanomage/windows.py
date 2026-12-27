@@ -1,9 +1,35 @@
 """Windows 10/11 desktop adapter. Coordinates are physical client-area pixels."""
 
 import ctypes as c
+import ntpath
+import os
 import time
 
 from . import _win32 as win
+from .actions import APPS, DRAW, KEYBOARD, path_points
+from .address import Browser
+from .desktop import ScreenTarget
+
+
+def screens():
+    require_screen()
+    lib = win.api()
+    result = []
+
+    @lib.monitor_callback
+    def collect(handle, dc, rect, data):
+        r = rect.contents
+        result.append(
+            dict(
+                id=int(handle),
+                name="Main display" if r.left == r.top == 0 else "Display",
+                bounds=[r.left, r.top, r.right - r.left, r.bottom - r.top],
+            )
+        )
+        return 1
+
+    win.check(lib.EnumDisplayMonitors(None, None, collect, 0), "EnumDisplayMonitors")
+    return result
 
 
 def require_screen():
@@ -23,6 +49,25 @@ def require_microphone():
 
 def escape_pressed():
     return bool(win.api().GetAsyncKeyState(0x1B) & 0x8000)
+
+
+def _modifiers_pressed():
+    return any(win.api().GetAsyncKeyState(vk) & 0x8000 for vk in (16, 17, 18, 91, 92))
+
+
+def _is_browser(pid):
+    lib = win.api()
+    handle = lib.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        path = c.create_unicode_buffer(32768)
+        size = win.DWORD(len(path))
+        if not lib.QueryFullProcessImageNameW(handle, 0, path, c.byref(size)):
+            return False
+        return ntpath.basename(path.value).lower() in {"chrome.exe", "msedge.exe", "firefox.exe"}
+    finally:
+        lib.CloseHandle(handle)
 
 
 def _identity(hwnd):
@@ -76,6 +121,18 @@ def windows():
 
 
 _KEYS = {
+    **{k: ord(k.upper()) for k in "abcdefghijklmnopqrstuvwxyz0123456789"},
+    **{f"f{i}": 111 + i for i in range(1, 13)},
+    **dict(zip(";=,-./`[\\]'", (186, 187, 188, 189, 190, 191, 192, 219, 220, 221, 222))),
+    "pageup": 33,
+    "pagedown": 34,
+    "end": 35,
+    "home": 36,
+    "delete": 46,
+    "ctrl": 17,
+    "alt": 18,
+    "win": 91,
+    "shift": 16,
     "backspace": 8,
     "tab": 9,
     "return": 13,
@@ -91,7 +148,7 @@ _KEYS = {
 def _key_events(command):
     if command["op"] == "key":
         vk = _KEYS[command["key"]]
-        yield vk, 0, int(37 <= vk <= 40)  # KEYEVENTF_EXTENDEDKEY for arrows
+        yield vk, 0, int(33 <= vk <= 40 or vk == 46)  # KEYEVENTF_EXTENDEDKEY for arrows
     else:
         data = command["text"].encode("utf-16-le")
         for i in range(0, len(data), 2):
@@ -136,19 +193,95 @@ class Window:
         except (OSError, RuntimeError):
             return False
 
+    def _recipient(self, hwnd, browser=False):
+        lib = win.api()
+        if not hwnd or not lib.IsWindowEnabled(hwnd):
+            return None
+        try:
+            pid, _, name = _identity(hwnd)
+            if browser and (
+                name not in {"Chrome_WidgetWin_1", "MozillaWindowClass"} or not _is_browser(pid)
+            ):
+                return None
+            title = c.create_unicode_buffer(1024)
+            lib.GetWindowTextW(hwnd, title, len(title))
+            return Browser(hwnd, pid, tuple(_bounds(hwnd)), title.value)
+        except (RuntimeError, OSError):
+            return None
+
+    def front_window(self):
+        return self._recipient(win.api().GetForegroundWindow())
+
+    def input_stamp(self):
+        # SendInput may also advance this timestamp. Decline ambiguous recovery.
+        info = win.LastInputInfo(c.sizeof(win.LastInputInfo), 0)
+        if win.api().GetLastInputInfo(c.byref(info)):
+            return info.time
+
+    def request_focus(self, recipient, dashboard, *, guard=None):
+        """Respect Windows foreground restrictions. The worker verifies the result."""
+        if self._recipient(recipient.window_id) != recipient or self.front_window() != dashboard:
+            return False
+        if guard:
+            guard()
+        return bool(win.api().SetForegroundWindow(recipient.window_id))
+
+    def front_browser(self):
+        return self._recipient(win.api().GetForegroundWindow(), True)
+
+    def browser_at(self, point):
+        lib = win.api()
+        return self._recipient(lib.GetAncestor(lib.WindowFromPoint(win.Point(*point)), 2), True)
+
+    def launch(self, command):
+        if command["op"] == "open_url":
+            os.startfile(command["url"])
+            return
+        # Resolve only the fixed named apps from Windows or registered App Paths.
+        import winreg
+
+        name = APPS[command["app"]][1]
+        root = os.environ["SystemRoot"]
+        paths = [ntpath.join(root, "System32", name), ntpath.join(root, name)]
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(
+                    hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + name
+                ) as key:
+                    paths.append(os.path.expandvars(winreg.QueryValueEx(key, None)[0].strip('"')))
+            except OSError:
+                continue
+        for path in paths:
+            if (
+                ntpath.isabs(path)
+                and ntpath.basename(path).lower() == name.lower()
+                and os.path.isfile(path)
+            ):
+                os.startfile(path)
+                return
+        raise ValueError("Application not installed or missing from Windows App Paths")
+
+    _held_point = None
+
+    def release_mouse(self):
+        if self._held_point is not None:
+            event = win.Input(0, win.Payload(mouse=win.Mouse(0, 0, 0, 4)))
+            win.check(win.api().SendInput(1, c.byref(event), c.sizeof(event)), "SendInput")
+            self._held_point = None
+
     def dispatch(self, command, send):
         """SendInput is global. Recheck the actual recipient inside each commit."""
         lib = win.api()
         op = command["op"]
 
         def guard(point=None):
-            if (
-                not self.focused()
-                or escape_pressed()
-                or any(lib.GetAsyncKeyState(vk) & 0x8000 for vk in (16, 17, 18, 91, 92))
-            ):
-                raise InterruptedError()
-            if point is not None:
+            if not self.focused():
+                raise InterruptedError("focus_lost")
+            if escape_pressed():
+                raise InterruptedError("escape_pressed")
+            if _modifiers_pressed():
+                raise InterruptedError("modifier_held")
+            if point is not None and not isinstance(self, ScreenTarget):
                 child = lib.WindowFromPoint(win.Point(*point))
                 if not child or lib.GetAncestor(child, 2) != self.id:
                     raise InterruptedError()
@@ -166,8 +299,33 @@ class Window:
                         if not lib.GetCursorPos(c.byref(pos)) or (pos.x, pos.y) != point:
                             raise InterruptedError()
                 win.check(lib.SendInput(1, c.byref(event), c.sizeof(event)), "SendInput")
+                if op == "type" and not release:
+                    # Count supplementary characters only on their second UTF-16 unit.
+                    return int(not 0xD800 <= event.payload.key.scan <= 0xDBFF)
 
             send(commit, release=release)
+
+        if op == "hotkey":
+
+            def shortcut():
+                guard()
+                keys = [_KEYS[k] for k in command["keys"]]
+
+                def event(vk, up):
+                    flags = int(33 <= vk <= 40 or vk in (46, 91)) | (2 if up else 0)
+                    return win.Input(1, win.Payload(key=win.Keyboard(vk, 0, flags)))
+
+                items = [event(v, False) for v in keys] + [event(v, True) for v in reversed(keys)]
+                batch = (win.Input * len(items))(*items)
+                sent = lib.SendInput(len(items), batch, c.sizeof(win.Input))
+                if sent != len(items):
+                    held = min(sent, len(items) - sent)
+                    for vk in reversed(keys[:held]):
+                        lib.SendInput(1, c.byref(event(vk, True)), c.sizeof(win.Input))
+                    raise OSError("Windows could not send the complete keyboard shortcut")
+
+            send(shortcut)
+            return
 
         if op in ("key", "type"):
             for vk, unit, flags in _key_events(command):
@@ -183,24 +341,54 @@ class Window:
             return win.Input(0, win.Payload(mouse=win.Mouse(0, 0, data, flags)))
 
         point = command["point"]
-        if any(lib.GetAsyncKeyState(vk) & 0x8000 for vk in (1, 2, 4)):
+        if getattr(self, "_held_point", None) is not None:
+            if op not in ("move", "mouse_up"):
+                raise InterruptedError()
+            send(lambda: move(point))
+            self._held_point = point
+            if op == "mouse_up":
+                send(self.release_mouse, release=True)
+            return
+        if op == "mouse_up" or any(lib.GetAsyncKeyState(vk) & 0x8000 for vk in (1, 2, 4)):
             raise InterruptedError()
         send(lambda: move(point))
+        if op == "mouse_down":
+            post(mouse(2), point=point)
+            self._held_point = point
+            return
         if op == "move":
             return
         if op == "scroll":
-            post(mouse(0x0800, command["lines"] * 120), point=point)
+            dx = command.get("dx", 0)
+            dy = command["lines"] if "lines" in command else -command["dy"]
+            if dy:
+                post(mouse(0x0800, dy * 120), point=point)
+            if dx:
+                post(mouse(0x1000, dx * 120), point=point)
             return
-        down, up = (8, 16) if op == "right_click" else (2, 4)
+        down, up = {"right_click": (8, 16), "middle_click": (32, 64)}.get(op, (2, 4))
         for _ in range(2 if op == "double_click" else 1):
             post(mouse(down), point=point)
             try:
-                if op == "drag":
-                    for step in range(1, 13):
-                        pos = tuple(
-                            round(a + (b - a) * step / 12) for a, b in zip(point, command["end"])
-                        )
+                if op in DRAW | {"drag"}:
+                    for pos in path_points(command):
                         send(lambda: move(pos))
-                        time.sleep(0.015)
+                        time.sleep(0.015 if op == "drag" else 0.005)
             finally:
                 post(mouse(up), release=True)
+
+
+class Screen(ScreenTarget, Window):
+    def __init__(self, screen_id):
+        super().__init__(screen_id, screens)
+
+    def capture(self):
+        x, y, width, height = self.bounds
+        return win.capture(None, width, height, origin=(x, y))
+
+    def dispatch(self, command, send):
+        if command["op"] not in KEYBOARD:
+            self.check_point(command)
+        elif not command.get("pid"):
+            raise InterruptedError()
+        super().dispatch(command, send)

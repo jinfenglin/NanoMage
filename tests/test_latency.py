@@ -108,7 +108,8 @@ class TestGrid(unittest.TestCase):
         # backing stores and coordinate errors even when the score logic is sound.
         from PIL import ImageChops
 
-        def locate(image, goal, **kwargs):
+        def locate(clip, goal, **kwargs):
+            image = clip.images[-1]
             red, green, _ = image.split()
             mask = ImageChops.subtract(green, red).point(lambda d: 255 if d > 90 else 0)
             # Exclude the green macOS zoom button in the title bar.
