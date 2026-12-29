@@ -1,7 +1,6 @@
 """A native task form. Only controls in this process receive the demo's operations."""
 
 import os
-from pathlib import Path
 
 import AppKit as ui
 
@@ -9,7 +8,6 @@ from .core import Target
 from .focus import FocusManager, Recipient, TextState
 from .macos import escape_pressed
 
-DRAFT = Path(__file__).with_name("examples") / "task.json"
 WIDTH, HEIGHT = 600, 300
 
 

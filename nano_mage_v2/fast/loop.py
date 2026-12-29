@@ -752,7 +752,7 @@ class FastLoop:
                 if not await self._fresh(rev, 1):
                     return
             latest = self._latest(clip.frames[-1], action)
-            self.stage = "verifying the selected display on macOS"
+            self.stage = "verifying the selected target"
             await self.guard.validate(latest, action, self.target)
             if not self.current(rev):
                 return

@@ -1,0 +1,8 @@
+-r requirements-harness.txt
+fastapi==0.170.1
+uvicorn==0.58.0
+websockets==17.4
+pywhispercpp==1.5.3
+webrtcvad-wheels==2.0.14.post1
+requests==2.34.2
+httpx==0.29.0

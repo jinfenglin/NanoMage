@@ -200,8 +200,17 @@ def _reference(dialogue):
 
 
 class MagePolicy:
+    def __init__(self, *, infer=None):
+        self._backend = infer
+
+    def _generate(self, clip, prompt, grammar):
+        return (self._backend or _infer)(clip, prompt, grammar)
+
     def prefill(self, clip):
-        """Populate SGLang's visual and fixed instruction prefix without decoding."""
+        """Prepare the visual and fixed instruction prefix without decoding."""
+        if self._backend is not None:
+            self._backend(clip, _DECIDE, None)
+            return
         result = describe_video(
             clip.frames,
             [t - clip.times[0] for t in clip.times],
@@ -246,7 +255,8 @@ class MagePolicy:
         elif limit < MAX_BURST:
             prompt += f" At most {limit} inputs."
         decision = parse_decision(
-            _infer(clip, prompt if retry else prompt + " ->", _decision_grammar(limit)), limit=limit
+            self._generate(clip, prompt if retry else prompt + " ->", _decision_grammar(limit)),
+            limit=limit,
         )
         if decision.action is not None:
             # Every executable operation needs arguments. A bare operation
@@ -276,7 +286,7 @@ class MagePolicy:
                 "to choose what remains. The latest message takes priority. "
                 f"Latest message: {_data(correction['latest'])} ->"
             )
-        return parse_decision(_infer(clip,prompt,_decision_grammar(limit)),limit=limit)
+        return parse_decision(self._generate(clip, prompt, _decision_grammar(limit)), limit=limit)
 
     def check_readiness(self, clip, action, next_action):
         """Resolve a pending step without conflating it with the unfinished goal."""
@@ -398,4 +408,4 @@ class MagePolicy:
             + " Evaluate only the last sent input for success. Remaining steps do not make a successful input pending."
         )
         grammar = _review_grammar(bool(pending), limit)
-        return parse_review(_infer(clip, prompt, grammar), queued=bool(pending), limit=limit)
+        return parse_review(self._generate(clip, prompt, grammar), queued=bool(pending), limit=limit)

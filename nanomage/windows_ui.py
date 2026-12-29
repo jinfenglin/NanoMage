@@ -102,7 +102,7 @@ def _fixture(title, width, height):
         HANDLE,
         HANDLE,
     )
-    bind(u.AdjustWindowRectForDpi, LONG, c.POINTER(Rect), DWORD, LONG, DWORD, DWORD)
+    bind(u.AdjustWindowRectExForDpi, LONG, c.POINTER(Rect), DWORD, LONG, DWORD, DWORD)
     bind(u.GetDpiForWindow, DWORD, HANDLE)
     bind(u.SetWindowPos, LONG, HANDLE, HANDLE, LONG, LONG, LONG, LONG, DWORD)
     bind(u.BeginPaint, HANDLE, HANDLE, c.POINTER(Paint))
@@ -131,6 +131,8 @@ def _fixture(title, width, height):
         c.POINTER(win.BitmapInfo),
         DWORD,
     )
+    dwm = c.WinDLL("dwmapi")
+    bind(dwm.DwmFlush, LONG)
     kernel = c.WinDLL("kernel32")
     bind(kernel.GetModuleHandleW, HANDLE, c.c_wchar_p)
     bind(kernel.GetTickCount, DWORD)
@@ -189,8 +191,8 @@ def _fixture(title, width, height):
             "CreateWindow",
         )
         win.check(
-            u.AdjustWindowRectForDpi(c.byref(rect), style, False, 0, u.GetDpiForWindow(hwnd)),
-            "AdjustWindowRectForDpi",
+            u.AdjustWindowRectExForDpi(c.byref(rect), style, False, 0, u.GetDpiForWindow(hwnd)),
+            "AdjustWindowRectExForDpi",
         )
         win.check(
             u.SetWindowPos(hwnd, None, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 6),
@@ -205,6 +207,9 @@ def _fixture(title, width, height):
             pixels = canvas.image.tobytes("raw", "BGRX")
             u.InvalidateRect(hwnd, None, False)
             u.UpdateWindow(hwnd)
+            # PrintWindow can otherwise return the previous composited frame.
+            if not window.external:
+                dwm.DwmFlush()
             shown = kernel.GetTickCount()
 
         def pump(delay=0):

@@ -522,3 +522,6 @@ class MacOS:
         if self._overlay:
             self._overlay.close()
             self._overlay = None
+
+
+Desktop = MacOS

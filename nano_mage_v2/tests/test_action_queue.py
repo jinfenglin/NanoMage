@@ -203,8 +203,8 @@ class ActionQueueTests(unittest.TestCase):
             self.assertEqual(editor.string(), "Hi")
 
     @unittest.skipUnless(
-        sys.platform == "darwin" and os.getenv("NANOMAGE_QUEUE_DEMO") == "1",
-        "opt-in Cocoa window",
+        sys.platform in ("darwin", "win32") and os.getenv("NANOMAGE_QUEUE_DEMO") == "1",
+        "opt-in native window",
     )
     def test_native_demo(self):
         with patch.object(sys, "argv", ["harness", "demo", "--execute"]), redirect_stdout(

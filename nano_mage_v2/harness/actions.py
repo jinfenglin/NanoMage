@@ -1,6 +1,7 @@
 """Strict, target-relative operations adapted from NanoMage v1."""
 
 import math
+import sys
 
 BUTTONS = {"click", "double_click", "right_click", "middle_click"}
 DRAW = {"stroke", "circle", "ellipse"}
@@ -8,6 +9,8 @@ POINTER = BUTTONS | DRAW | {"move", "drag", "scroll"}
 KEYBOARD = {"type", "key", "hotkey"}
 OVERLAY = {"pen", "marker", "label", "caption", "clear"}
 MODIFIERS = {"cmd", "ctrl", "alt", "shift"}
+if sys.platform == "win32":
+    MODIFIERS.add("win")
 KEYS = set("abcdefghijklmnopqrstuvwxyz0123456789-=[];',./`\\") | {
     "return",
     "tab",
@@ -106,6 +109,9 @@ def _text(value, limit=256):
 def resolve(action, bounds):
     a = canonical(action)
     op = a["op"]
+    # Keep model plans portable. Resolve the primary modifier at the native boundary.
+    if sys.platform == "win32" and op == "hotkey":
+        a["keys"] = ["ctrl" if key == "cmd" else key for key in a["keys"]]
     legacy = op == "scroll" and "lines" in a
     fields = {"x", "y", "lines"} if legacy else FIELDS.get(op, set())
     if op not in FIELDS or set(a) != fields | {"op"}:

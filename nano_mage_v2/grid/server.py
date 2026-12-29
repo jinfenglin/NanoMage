@@ -146,7 +146,7 @@ async def trial(socket, settings, *, policy=None, prefill=True):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def application(port, rows=10, cols=10, rounds=10, *, prefill=True):
+def application(port, rows=10, cols=10, rounds=10, *, prefill=True, policy=None):
     if not (1 <= port <= 65535 and 2 <= rows <= 30 and 2 <= cols <= 30 and 1 <= rounds <= 500):
         raise ValueError("Invalid grid configuration.")
     host = f"127.0.0.1:{port}"
@@ -184,7 +184,8 @@ def application(port, rows=10, cols=10, rounds=10, *, prefill=True):
             return
         await socket.accept()
         try:
-            await trial(socket, await asyncio.wait_for(socket.receive_json(), 10), prefill=prefill)
+            settings = await asyncio.wait_for(socket.receive_json(), 10)
+            await trial(socket, settings, prefill=prefill, policy=policy)
         except WebSocketDisconnect:
             pass
         except (RuntimeError, ValueError, TimeoutError, ImportError, OSError) as exc:

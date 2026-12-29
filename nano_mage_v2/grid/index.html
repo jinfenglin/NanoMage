@@ -46,13 +46,13 @@
             <label><input type="radio" name="mode" value="auto"><span><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8z"/></svg>Auto run</span></label>
           </fieldset>
           <label class="choice" id="freeChoice"><input id="free" type="checkbox">Let me choose the color each round</label>
-          <label class="choice"><input id="mouse" type="checkbox">Use real mouse (macOS)</label>
+          <label class="choice"><input id="mouse" type="checkbox">Use real mouse (macOS or Windows)</label>
           <button id="start" class="primary" type="submit" aria-describedby="privacy">Start voice test</button>
           <p class="fine" id="privacy">Microphone only · Audio stays local and isn’t saved.</p>
         </form>
         <div id="trial" hidden>
           <progress id="progress" max="10" value="0" aria-label="Completed rounds"></progress>
-          <p class="warning" id="mouseLive" hidden>Real mouse on · Keep Chrome in front and the pointer still. Esc stops.</p>
+          <p class="warning" id="mouseLive" hidden>Real mouse on · Keep this tab in front and the pointer still. Esc stops.</p>
           <div class="cue"><span id="instruction">Say this command</span>
             <strong><i id="dot"></i><span id="prompt"></span></strong>
           </div>

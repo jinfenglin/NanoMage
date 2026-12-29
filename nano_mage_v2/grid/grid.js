@@ -45,7 +45,7 @@ function preview(){
   $("free").disabled=auto;
   $("start").textContent=auto ? (real?"Start auto run with real mouse":"Start auto run")
     : real?"Start real mouse test":voice?"Start voice test":"Start typed test";
-  $("privacy").textContent=real?"Keep the full grid visible in Chrome. Press Esc to stop.":voice?"Microphone only · Audio stays local and isn’t saved.":"No microphone access needed.";
+  $("privacy").textContent=real?"Keep the full grid visible in Chrome or, on Windows, Edge. Press Esc to stop.":voice?"Microphone only · Audio stays local and isn’t saved.":"No microphone access needed.";
   $("intro").textContent=auto
     ? "Each round sends Mage-VL a color command. The agent finds the cell on the grid."
     : $("free").checked
@@ -71,7 +71,7 @@ function showStats(){
   $("samples").textContent=m.clicks+(m.clicks===1?" click":" clicks");
   const real=records.length?records[0].mouse==="real":(run?.mouse??$("mouse").checked);
   const start={voice:"End of speech",typed:"Send",auto:"Automatic send"}[input];
-  $("timing").textContent=start+(real?" to Chrome’s real click.":" to simulated grid click.")+" Rounds without clicks affect accuracy only.";
+  $("timing").textContent=start+(real?" to the browser’s real click.":" to simulated grid click.")+" Rounds without clicks affect accuracy only.";
   $("export").disabled=!m.count;
   $("empty").hidden=!!m.count;
   $("breakdown").textContent=!m.count?"":colors.map(c=>{
@@ -253,7 +253,7 @@ function onEvent(s,ws,e){
     $("skip").disabled=false;
     if(s.auto){
       state("Auto run",true);
-      $("phase").textContent=s.mouse?"Checking the Chrome window…":"Sending the color command…";
+      $("phase").textContent=s.mouse?"Checking the browser window…":"Sending the color command…";
       if(!s.mouse)s.firstFrame.then(()=>sendCommand(s,ws,s.prompt));
       break;
     }

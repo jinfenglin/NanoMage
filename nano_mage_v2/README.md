@@ -1,6 +1,6 @@
 # NanoMage v2
 
-Two local SGLang inference services, a multi-turn chat client with a [desktop agent](#desktop-agent), a [voice grid benchmark](#voice-grid-benchmark), a [live activity monitor](#live-screen-and-voice-test) and a [macOS harness](#macos-harness). See [design.md](design.md) for the architecture and `waitOp` behavior.
+Two local SGLang inference services, a multi-turn chat client with a [desktop agent](#desktop-agent), a [voice grid benchmark](#voice-grid-benchmark), a [live activity monitor](#live-screen-and-voice-test) and a desktop harness for [macOS](#macos-harness) and [Windows](#windows-harness). See [design.md](design.md) for the architecture and `waitOp` behavior.
 
 ## Run
 
@@ -118,6 +118,27 @@ On a stable screen, NanoMage [prepares the visual prefix](design.md#visual-prefi
 
 ## Voice grid benchmark
 
+### Windows with NVIDIA CUDA and WSL2
+
+Windows runs the browser server, Whisper and optional Win32 mouse adapter. SGLang runs Mage-VL on the NVIDIA GPU inside WSL2. The two processes exchange timestamped board frames, prompts and responses over private pipes. Audio stays on Windows. The grid uses the same Mage-VL plugin, fast policy, action validation and scoring as the Mac grid. It does not start the slow chat model.
+
+Keep the checkout on a Windows drive accessible to the default WSL2 distribution. You need Windows Python 3.11 or later, `uv` installed in WSL and a working NVIDIA driver. The tested setup uses an RTX 4070 Ti with 12 GB of VRAM, SGLang 1.0.1 and the CUDA 13.3 toolkit. Check `uv --version`, `nvidia-smi`, `nvcc --version` and `g++ --version` inside WSL before setup. SGLang compiles kernels on first use. The checkpoint alone takes about 9.5 GB of disk space. Close other GPU-intensive workloads before starting.
+
+In Windows PowerShell, from `nano_mage_v2`, run the setup once. It creates the local Windows environment, installs SGLang into an isolated Python 3.12 environment at `~/.cache/nanomage-v2/sglang` inside WSL, checks CUDA and verifies Mage-VL and Whisper against pinned hashes. Start the grid with the second command on subsequent runs.
+
+```powershell
+py -3 setup_grid_windows.py
+.\.venv\Scripts\python.exe -m grid --size 10x10 --rounds 10
+```
+
+Wait for the local URL, then open [Voice grid](http://127.0.0.1:8791) in Chrome or Edge. Startup can take a couple of minutes while SGLang loads the weights, captures the decode CUDA graph and processes a synthetic board. The warmup discards the result without moving the pointer.
+
+Start with **Auto run** and leave **Use real mouse** unchecked. For speech, switch to **Voice**, select **Start voice test** and allow the microphone. Wait for **Listening** and say the displayed command. Ctrl+C in the server terminal stops the grid and releases the GPU worker.
+
+To exercise the native harness, enable **Use real mouse** before starting. Keep the green border entirely visible in the focused Chrome or Edge tab. After submitting a command, leave the keyboard and pointer alone. The adapter checks the window identity, client bounds, visible board pixels, input activity and the browser's trusted hover before mouse-down. Escape interrupts the run. Windows can block input to elevated apps. The captured client image is used locally for matching and is never sent to Mage-VL.
+
+### macOS setup
+
 After [first-time setup](#first-time-setup), run `python3.12 setup_streams.py` once to install the stream dependencies and Whisper. Then run these commands from `nano_mage_v2/`.
 
 ```sh
@@ -125,13 +146,15 @@ After [first-time setup](#first-time-setup), run `python3.12 setup_streams.py` o
 .venv/bin/python -m grid --size 10x10 --rounds 10
 ```
 
+### Running and scoring trials
+
 Open [Voice grid](http://127.0.0.1:8791) in Chrome. The page lets you adjust rows and columns independently from 2 to 30 and set 1–500 rounds. The command-line options set the initial values. Use `--port` to change the local port.
 
-The grid begins streaming each board as soon as the round is ready. Compare against a run with `--no-prefill` to measure the cost of processing the clip after the command arrives. Both modes use the same [adaptive capture](#adaptive-capture), validation and scoring. The model can use more compute in the background with prefill enabled.
+The grid begins streaming each board as soon as the round is ready. Compare against a run with `--no-prefill` to measure the cost of processing the clip after the command arrives. Both modes use the same [adaptive capture](#adaptive-capture), validation and scoring. The model can use more compute in the background with prefill enabled. Given two identical idle frames, the fast policy asks SGLang to cache the video and instruction prefix with zero generated tokens. A command still requires two fresh frames and must match the prepared view before reuse. Auto run usually sends the command too soon for idle prefill. For a prefill comparison, use the same typed or voice command after the board has been visible for a second.
 
 **Auto run** sends one command such as “Click the blue cell.” directly to Mage-VL for each round. Set the grid size and round count, select **Auto run**, then choose **Start auto run**. Each full group of three rounds covers red, yellow and blue in random order. The agent receives the color and the board image. The answer coordinates stay in the browser. Auto run needs no microphone or typing. **Stop test** or Escape stops the run and keeps completed results.
 
-Auto run uses simulated clicks by default. To move the system pointer, also check **Use real mouse (macOS)** and select **Start auto run with real mouse**. Keep the grid in front for the entire run. Timing starts when the browser sends each command, after the window check. CSV rows use `mode=auto` and record the chosen mouse mode.
+Auto run uses simulated clicks by default. To move the system pointer, also check **Use real mouse** and select **Start auto run with real mouse**. Keep the grid in front for the entire run. Timing starts when the browser sends each command, after the window check. CSV rows use `mode=auto` and record the chosen mouse mode.
 
 For manual voice testing, follow these steps.
 
@@ -150,7 +173,7 @@ The [grid adapter](grid/server.py) uses the v2 speech session, fast loop and act
 
 ### Real mouse test on macOS
 
-Open the [grid](http://127.0.0.1:8791) in Google Chrome. Check **Use real mouse (macOS)**, then **Start real mouse test**. Both voice and typed commands work. Keep the entire green outline visible in the active tab and leave the mouse and keyboard alone after sending your command. Press **Escape** to stop. This moves the macOS cursor and leaves it at the click location.
+Open the [grid](http://127.0.0.1:8791) in Google Chrome. Check **Use real mouse**, then **Start real mouse test**. Both voice and typed commands work. Keep the entire green outline visible in the active tab and leave the mouse and keyboard alone after sending your command. Press **Escape** to stop. This moves the macOS cursor and leaves it at the click location.
 
 Install the [macOS harness](#macos-harness) dependencies and check `.venv/bin/python -m harness status` for input, Accessibility and Screen Recording access. A temporary tab title identifies the current round. Before moving the pointer, NanoMage checks a local capture of that Chrome window against the board. The window capture is discarded and never sent to the model. Chrome must confirm the pointer is over the proposed location before the system click.
 
@@ -211,6 +234,38 @@ print(result.text, result.cached_tokens, result.prompt_tokens)
 ```
 
 `describe_video` uses SGLang's native generate endpoint and the v2 video processor. It supports an optional `regex` constraint. Both workers provide the OpenAI-compatible chat completions endpoint for text. The modules have no dependency on a cloud API.
+
+## Windows harness
+
+Run from `nano_mage_v2` in **Windows PowerShell** with native Windows Python 3.11 or newer. Keep the repository's sibling `nanomage` directory available for its Win32 input and overlay helpers. The standalone harness needs no model server. For the [Windows voice grid](#windows-with-nvidia-cuda-and-wsl2), use the separate grid setup. The web agent's live capture and handoff still require macOS.
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-harness.txt
+.\.venv\Scripts\python.exe -m harness status
+.\.venv\Scripts\python.exe -m harness screens
+.\.venv\Scripts\python.exe -m harness windows
+.\.venv\Scripts\python.exe -m harness demo --execute --snapshot task.png
+```
+
+The [demo](harness/windows_demo.py) focuses a field, enters a task, adds it and marks it complete inside a disposable Win32 form. Each receipt should have `"verified": true`. The optional PNG includes only the form. Choose a new filename on each run.
+
+To preview a sequence, replace `1234` with a listed window ID. You can also select a display with `--screen`. In Python use `from harness import windows_harness` with the same arguments as [the macOS factory](#driving-the-queue-from-python).
+
+```powershell
+.\.venv\Scripts\python.exe -m harness run --window 1234 --sequence harness/examples/task.json
+```
+
+- Coordinates are normalized to the monitor or the window's client area, excluding the title bar and borders. Bounds use physical desktop pixels. Screen annotations use the same [operations](#macos-harness) as on macOS.
+- Only add `--execute` for a disposable target. Keyboard actions also require `--allow-keyboard`. Focus the window during the countdown. Windows input is global. The adapter checks the target and foreground recipient before sending input, but a focus change can still race with delivery. Hold Escape to interrupt. Release held modifiers before starting. Windows can block input to elevated applications.
+- `primary` and `cmd` map to Ctrl. Use `win` for the Windows key. Literal typing requires a readable, writable, non-password Win32 Edit or supported RichEdit field. Browser and custom controls may not expose that information. The harness checks the text after insertion and stops on ambiguous focus or unverified edits. It does not bring another app to the foreground to recover focus.
+- To run the harness tests, including the private form, use the commands below. The input tests intercept global mouse and keyboard events before posting.
+
+```powershell
+$env:NANOMAGE_QUEUE_DEMO = "1"
+.\.venv\Scripts\python.exe -m unittest tests.test_harness tests.test_action_queue tests.test_focus tests.test_windows_harness
+Remove-Item Env:NANOMAGE_QUEUE_DEMO
+```
 
 ## macOS harness
 

@@ -1,4 +1,4 @@
-"""Inspect targets and preview or explicitly execute manual macOS operations."""
+"""Inspect targets and preview or explicitly execute manual desktop operations."""
 
 import argparse
 import json
@@ -38,12 +38,15 @@ def _run(args, native):
     if args.command in ("windows", "screens"):
         items = native.windows() if args.command == "windows" else native.screens()
         for item in items:
-            print(json.dumps(item, ensure_ascii=False))
+            print(json.dumps(item, ensure_ascii=sys.platform == "win32"))
         return
     if args.command == "demo":
-        from .demo import DRAFT, Demo
+        if sys.platform == "win32":
+            from .windows_demo import Demo
+        else:
+            from .demo import Demo
 
-        actions = _sequence(DRAFT)
+        actions = _sequence(Path(__file__).with_name("examples") / "task.json")
         if args.snapshot and (args.snapshot.exists() or not args.execute):
             raise ValueError("Choose a new snapshot path and use --execute")
         demo = Demo()
@@ -55,7 +58,7 @@ def _run(args, native):
             if args.execute and not (len(results) == 4 and all(r.verified for r in results)):
                 return 1
         return
-    target = native.MacOS(screen=args.screen, window=args.window)
+    target = native.Desktop(screen=args.screen, window=args.window)
     actions = (
         _sequence(args.sequence)
         if args.sequence
@@ -98,12 +101,12 @@ def main():
     cli = argparse.ArgumentParser(prog="python -m harness", description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Read permission status without prompting")
-    sub.add_parser("screens", help="List displays and global logical bounds")
+    sub.add_parser("screens", help="List displays and global bounds")
     sub.add_parser("windows", help="List visible windows, owner PIDs and bounds")
     demo = sub.add_parser(
         "demo",
         allow_abbrev=False,
-        help="Run the four-step example inside a disposable Mac window",
+        help="Run the four-step example inside a disposable window",
     )
     demo.add_argument(
         "--execute", action="store_true", help="Interact only with the demo's own controls"
@@ -135,12 +138,15 @@ def main():
     args = cli.parse_args()
     if args.command == "run" and not all(0 <= v < math.inf for v in (args.delay, args.show_for)):
         cli.error("Delays must be finite and nonnegative")
-    if sys.platform != "darwin":
-        cli.error("Only macOS is implemented")
     try:
-        from . import macos
+        if sys.platform == "win32":
+            from . import windows as native
+        elif sys.platform == "darwin":
+            from . import macos as native
+        else:
+            cli.error("The desktop harness requires macOS or Windows")
 
-        return _run(args, macos)
+        return _run(args, native)
     except ImportError as exc:
         cli.exit(1, f"{exc}. Install requirements-harness.txt first.\n")
     except (ValueError, RuntimeError, OSError) as exc:

@@ -1,6 +1,7 @@
 """Queue and action contract tests use only a synthetic target."""
 
 import json
+import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -181,7 +182,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(resolve(dict(CLICK, button="right"), BOUNDS)["op"], "right_click")
         self.assertEqual(
             resolve(dict(op="hotkey", keys="primary+Shift+t"), BOUNDS)["keys"],
-            ["cmd", "shift", "t"],
+            ["ctrl" if sys.platform == "win32" else "cmd", "shift", "t"],
         )
         self.assertEqual(resolve(dict(op="press", key="enter"), BOUNDS)["key"], "return")
         self.assertEqual(resolve(dict(op="scroll", x=0, y=1, dy=3), BOUNDS)["dx"], 0)
@@ -202,7 +203,7 @@ class ActionTests(unittest.TestCase):
             dict(op="open_app", app="Terminal"),
             dict(op="shell", text="date"),
             dict(op="hotkey", keys=["cmd", "cmd", "r"]),
-            dict(op="hotkey", keys=["win", "t"]),
+            dict(op="hotkey", keys=["meta" if sys.platform == "win32" else "win", "t"]),
             dict(op="key", key="cmd"),
             dict(op="type", text="a\nb"),
             dict(op="scroll", x=0, y=0, dx=0, dy=0),

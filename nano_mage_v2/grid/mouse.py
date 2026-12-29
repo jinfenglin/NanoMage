@@ -14,7 +14,7 @@ from streams.macos import _call
 
 
 def locate_board(window, reference):
-    """Find the real-mode outline in a logical-point Chrome window capture."""
+    """Find the real-mode outline in a browser window capture."""
     # Keep this color in sync with canvas.realMouse in grid.css. The outline is
     # outside the canvas, so it never changes the pixels supplied to Mage-VL.
     mask = None
@@ -23,11 +23,11 @@ def locate_board(window, reference):
         mask = band if mask is None else ImageChops.darker(mask, band)
     bounds = mask.getbbox()
     if not bounds:
-        raise ValueError("Grid border not visible. Keep the full board in front in Chrome.")
+        raise ValueError("Grid border not visible. Keep the full board in front.")
     x, y, right, bottom = bounds
     w, h = right - x, bottom - y
     if min(w, h) < 20:
-        raise ValueError("The grid is too small or clipped. Enlarge the Chrome window.")
+        raise ValueError("The grid is too small or clipped. Enlarge the browser window.")
     # Measure the outline rather than assuming a particular browser zoom level.
     sides = []
     for start, delta in (
@@ -204,9 +204,34 @@ def cursor_position():
     return pos.x, pos.y
 
 
-class Mouse:
+class RoundMouse:
     """Only one mouse move and left click, tied to a unique browser round."""
 
+    def __init__(self):
+        self.title = "NanoMage grid " + secrets.token_hex(8)
+        self.owner = self.stamp = self.rect = None
+        self.hover = threading.Event()
+        self.closed = False
+
+    async def wait_visible(self):
+        """Let the browser publish this round's title before automatic submission."""
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + 1.25
+        while True:
+            try:
+                self.front()
+                return
+            except InterruptedError:
+                if clock() >= deadline:
+                    raise
+                await asyncio.sleep(0.04)
+
+    def close(self):
+        self.closed = True
+        self.hover.set()
+
+
+class MacMouse(RoundMouse):
     def __init__(self):
         if sys.platform != "darwin":
             raise ValueError("Real mouse requires macOS and Google Chrome.")
@@ -225,23 +250,10 @@ class Mouse:
                 f"Allow {access['host']} under {', '.join(missing)} "
                 "in macOS Privacy & Security, then restart NanoMage."
             )
-        self.title = "NanoMage grid " + secrets.token_hex(8)
-        self.owner = self.stamp = self.rect = None
-        self.hover = threading.Event()
-        self.closed = False
+        super().__init__()
 
-    async def wait_visible(self):
-        """Let Chrome publish this round's title before automatic submission."""
-        clock = asyncio.get_running_loop().time
-        deadline = clock() + 1.25
-        while True:
-            try:
-                front_window(self.title)
-                return
-            except InterruptedError:
-                if clock() >= deadline:
-                    raise
-                await asyncio.sleep(0.04)
+    def front(self):
+        return front_window(self.title)
 
     def arm(self):
         self.owner = front_window(self.title)
@@ -311,11 +323,97 @@ class Mouse:
             # The harness always posts mouse-up, even if focus changes on down.
             display.dispatch(dict(op="click", point=xy), None, guarded)
 
-    def close(self):
-        self.closed = True
-        self.hover.set()
-
-
 def _inside(point, bounds):
     x, y, w, h = bounds
     return x <= point[0] < x + w and y <= point[1] < y + h
+
+
+class WindowsMouse(RoundMouse):
+    """Pin the Windows adapter to the Chrome or Edge window containing this round."""
+
+    def front(self):
+        from harness.windows import native, require_input, win, _owner
+
+        require_input()
+        hwnd = win.api().GetForegroundWindow()
+        if hwnd:
+            owner = _owner(hwnd)
+            # Edge inserts a localized tab count before the profile and product
+            # name. Match the complete round token at the start of the title.
+            if (
+                (owner.title == self.title or owner.title.startswith(self.title + " "))
+                and native._is_browser(owner.window.pid)
+                and native._identity(hwnd)[2] == "Chrome_WidgetWin_1"
+            ):
+                return owner.window
+        raise InterruptedError("Keep this grid tab in the foreground in Chrome or Edge.")
+
+    def _input(self):
+        import ctypes as c
+        from harness.windows import escape_pressed, win
+
+        lib = win.api()
+        if escape_pressed() or any(lib.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 4)):
+            raise InterruptedError("Escape or a mouse button is held.")
+        info = win.LastInputInfo(c.sizeof(win.LastInputInfo))
+        cursor = win.Point()
+        win.check(lib.GetLastInputInfo(c.byref(info)), "GetLastInputInfo")
+        win.check(lib.GetCursorPos(c.byref(cursor)), "GetCursorPos")
+        return info.time, (cursor.x, cursor.y)
+
+    def arm(self):
+        self.owner = self.front()
+        self.stamp = self._input()
+
+    def check(self):
+        if self.closed or not self.owner or self.front() != self.owner:
+            raise InterruptedError("Grid window moved or lost focus.")
+        if self._input() != self.stamp:
+            raise InterruptedError("Input detected. Keep the mouse and keyboard still.")
+
+    async def prepare(self, reference):
+        from harness.windows import win
+
+        self.check()
+        x, y, width, height = self.owner.bounds
+        # Compare the visible client, including any occlusion, with the submitted board.
+        window = win.capture(None, width, height, origin=(x, y))
+        self.check()
+        self.rect = locate_board(window, reference)
+        self.size = reference.size
+
+    def dispatch(self, point, send):
+        from harness.windows import Windows
+
+        self.check()
+        xy = desktop_point(self.rect, self.owner.bounds[:2], self.size, point)
+        adapter = Windows(window=self.owner.id)
+        if adapter.target != self.owner:
+            raise InterruptedError("target_changed")
+        self.hover.clear()
+        moved = False
+
+        def guarded(post, *, release=False):
+            nonlocal moved
+            if release:
+                send(post, release=True)
+                return
+            # Win32 click sends a move, down and unconditional release. Require
+            # a fresh trusted canvas hover between the move and mouse-down.
+            if moved and not self.hover.wait(1.25):
+                raise InterruptedError("grid_hover_unconfirmed")
+            send(post, preflight=self.check)
+            if not moved:
+                moved = True
+                self.stamp = self._input()
+                if self.stamp[1] != xy:
+                    raise InterruptedError("pointer_moved")
+
+        try:
+            command = dict(op="click", point=xy)
+            adapter.dispatch(command, adapter.bind(command), guarded)
+        finally:
+            adapter.close()
+
+
+Mouse = WindowsMouse if sys.platform == "win32" else MacMouse
