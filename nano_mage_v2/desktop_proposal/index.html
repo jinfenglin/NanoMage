@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>NanoMage · Desktop agent design</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link href="style.css" rel="stylesheet">
+<link href="screen.css" rel="stylesheet">
+<link href="conversation.css" rel="stylesheet">
+<script defer src="screen.js"></script>
+<script defer src="conversation.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<div id="app">
+<header class="bar">
+  <div class="bar-inner">
+    <div class="brand"><img src="mark.svg" alt="" width="33" height="33">NanoMage</div>
+    <nav aria-label="Main views">
+      <button id="home" aria-pressed="true"><i data-icon="workspace"></i>Workspace</button>
+      <button id="history" aria-pressed="false"><i data-icon="history"></i>Activity</button>
+    </nav>
+    <div class="bar-tools">
+      <button class="model" data-action="inspect" title="See connection details"><b class="dot"></b>Mage-VL <span>Local</span></button>
+      <button class="outline" data-action="compact"><i data-icon="pip"></i>Compact view</button>
+      <button class="icon" data-action="settings" aria-label="Session settings" title="Session settings"><i data-icon="settings"></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="work">
+  <section id="display" aria-label="Target display">
+    <div class="display-tools">
+      <button class="target" data-action="settings" title="Change session settings"><i data-icon="monitor"></i><span id="displayName">Main display</span><i data-icon="down"></i></button>
+      <button class="mode" data-action="settings" id="mode"><b class="dot"></b>Live control</button>
+      <div class="spacer"></div>
+      <button class="fresh" id="fresh" data-action="inspect"></button>
+      <button class="icon" id="hide" title="Hide display preview" aria-label="Hide display preview"><i data-icon="eye"></i></button>
+      <button class="icon" id="expand" title="Enlarge display" aria-label="Enlarge display"><i data-icon="expand"></i></button>
+    </div>
+    <div class="screen" id="screen">
+      <div class="scene" id="scene" aria-hidden="true"></div>
+      <div id="veil" hidden></div>
+      <aside id="mini" hidden aria-label="Compact controller">
+        <button class="icon mini-expand" data-action="expand" aria-label="Return to workspace" title="Return to workspace"><img src="mark.svg" width="27" height="27" alt=""></button>
+        <button id="miniInfo" data-action="expand"></button>
+        <button class="icon mini-compose" data-action="quick" title="Open conversation" aria-label="Open conversation"><i data-icon="chat"></i></button>
+        <button class="icon" data-action="mic" title="Voice input" aria-label="Voice input"><i data-icon="mic"></i></button>
+        <button class="icon" data-action="pause" id="miniPause"></button>
+        <button class="icon mini-stop" data-action="stop" id="miniStop" aria-label="Stop task" title="Stop task · Esc"><i data-icon="square"></i></button>
+      </aside>
+    </div>
+    <div class="composer" id="chatDock">
+      <section id="conversation" aria-label="Conversation">
+        <div class="thread-header">
+          <h2><i data-icon="chat"></i>Conversation</h2>
+          <button class="icon" id="growChat" aria-expanded="false" aria-controls="messages" title="Expand chat" aria-label="Expand chat"><i data-icon="expand"></i></button>
+          <button class="icon" id="closeChat" title="Back to compact view" aria-label="Back to compact view"><i data-icon="x"></i></button>
+        </div>
+        <div class="scroll-area">
+          <div id="messages" role="log" aria-label="Messages" aria-relevant="additions" tabindex="0"></div>
+          <button type="button" id="latest" hidden><i data-icon="down"></i>Latest</button>
+        </div>
+        <form id="command">
+          <button type="button" id="voiceButton" class="voice" data-action="mic" aria-label="Try simulated voice input" title="Try simulated voice input"><i data-icon="mic"></i></button>
+          <textarea rows="1" id="input" autocomplete="off" aria-label="Message NanoMage" aria-describedby="keyHint" placeholder="Ask a question or give a command…"></textarea>
+          <button type="submit" id="send" title="Send message" aria-label="Send message"><i data-icon="up"></i></button>
+        </form>
+      </section>
+      <div class="composer-meta">
+        <button id="voiceMode" data-action="settings"><span class="wave" aria-hidden="true"></span><span id="micLabel"></span><i data-icon="down"></i></button>
+        <span id="keyHint">Enter to send · Shift + Enter for a new line</span>
+        <button id="safety" data-action="shortcuts"><kbd>Esc</kbd> Emergency stop</button>
+      </div>
+    </div>
+  </section>
+
+  <aside id="task" class="task" aria-label="Current task">
+    <div class="task-head"><h1><i data-icon="route"></i>Current task</h1><span class="timer" title="Task duration"><i data-icon="timer"></i><span id="timer"></span></span></div>
+    <div class="task-body" aria-live="polite" aria-atomic="true" id="taskBody"></div>
+    <div id="taskActions" class="task-actions"></div>
+  </aside>
+</main>
+<section id="activity" hidden aria-label="Session activity">
+  <div class="history-top"><div><h1>Activity</h1><p>Events from this simulated session, newest first.</p></div><div id="historyTools"><button class="outline" data-action="inspect"><i data-icon="pulse"></i>Diagnostics</button><button class="stop" data-action="stop" id="historyStop"><i data-icon="square"></i>Stop task</button></div></div>
+  <div class="filters" id="filters"></div>
+  <div class="log-scroll"><table><thead><tr><th>Time</th><th>Source</th><th>Event</th></tr></thead><tbody id="events"></tbody></table></div>
+</section>
+<footer class="demo">
+  <div class="demo-inner">
+    <div class="demo-name"><i data-icon="layers"></i>Prototype <span>·</span><span>Simulated session</span></div>
+    <div id="cases" role="group" aria-label="Explore scenarios"></div>
+    <button id="play" class="play"><i data-icon="play"></i>Play demo</button>
+  </div>
+</footer>
+</div>
+<dialog id="quickChat" aria-label="Conversation"></dialog>
+<dialog id="modal" aria-labelledby="modalTitle"><div class="modal-head"><h2 id="modalTitle"></h2><button class="icon" id="close" aria-label="Close"><i data-icon="x"></i></button></div><div id="content"></div></dialog>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Voice grid · NanoMage v2</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/grid.css">
+  <script type="module" src="/grid.js"></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <div class="brand">
+      <svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true">
+        <path fill="#4656ed" d="M2 25V7a5 5 0 0 1 9-3l10 13V2h5a4 4 0 0 1 4 4v19a5 5 0 0 1-9 3L11 15v15H7a5 5 0 0 1-5-5"/>
+      </svg>NanoMage <small>v2</small>
+    </div>
+    <div class="barActions">
+      <span class="local"><i></i>Local session</span>
+      <button id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export CSV</button>
+    </div>
+  </div></header>
+  <main class="wrap">
+    <section class="board card">
+      <div class="line"><h2>Test board <small id="size"></small></h2><span id="round"></span></div>
+      <div class="surface">
+        <canvas id="board" aria-label="Grid with one red, one yellow and one blue cell"></canvas>
+      </div>
+      <div class="legend">
+        <span><i class="red"></i>Red</span><span><i class="yellow"></i>Yellow</span><span><i class="blue"></i>Blue</span>
+      </div>
+    </section>
+    <aside>
+      <section class="card controls">
+        <div class="line"><h1>Voice grid</h1><span class="badge" id="state">Ready</span></div>
+        <p id="intro">Give Mage-VL one command per round. Only the grid is visible to the agent.</p>
+        <form id="settings">
+          <div class="inputs">
+            <label>Rows<input id="rows" type="number" min="2" max="30" required value="{{rows}}"></label>
+            <label>Columns<input id="cols" type="number" min="2" max="30" required value="{{cols}}"></label>
+            <label>Rounds<input id="rounds" type="number" min="1" max="500" required value="{{rounds}}"></label>
+          </div>
+          <fieldset><legend>Command input</legend>
+            <label><input type="radio" name="mode" value="voice" checked><span><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice</span></label>
+            <label><input type="radio" name="mode" value="typed"><span><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m4 0h1m4 0h1M6 12h1m4 0h1m4 0h1M8 15h8"/></svg>Typed</span></label>
+            <label><input type="radio" name="mode" value="auto"><span><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8z"/></svg>Auto run</span></label>
+          </fieldset>
+          <label class="choice" id="freeChoice"><input id="free" type="checkbox">Let me choose the color each round</label>
+          <label class="choice"><input id="mouse" type="checkbox">Use real mouse (macOS)</label>
+          <button id="start" class="primary" type="submit" aria-describedby="privacy">Start voice test</button>
+          <p class="fine" id="privacy">Microphone only · Audio stays local and isn’t saved.</p>
+        </form>
+        <div id="trial" hidden>
+          <progress id="progress" max="10" value="0" aria-label="Completed rounds"></progress>
+          <p class="warning" id="mouseLive" hidden>Real mouse on · Keep Chrome in front and the pointer still. Esc stops.</p>
+          <div class="cue"><span id="instruction">Say this command</span>
+            <strong><i id="dot"></i><span id="prompt"></span></strong>
+          </div>
+          <form id="typed" hidden><input id="text" placeholder="Type your command" required maxlength="300" autocomplete="off" aria-label="Typed command"><button class="primary" type="submit">Send</button></form>
+          <p id="phase" role="status"></p>
+          <p id="heard"></p>
+          <div class="buttons"><button id="skip">Skip as miss</button><button id="stop">Stop test</button></div>
+        </div>
+        <p role="alert" id="error" hidden></p>
+      </section>
+      <section class="card stats" aria-live="polite">
+        <div class="line"><h2>Results</h2><span id="count">0 rounds</span></div>
+        <div class="metrics">
+          <div><span>Accuracy</span><strong id="accuracy">—</strong><span id="hits">0 hits</span></div>
+          <div><span>Median latency</span><strong id="median">—</strong><span id="samples">0 clicks</span></div>
+        </div>
+        <div class="line summary"><span>Mean <b id="mean">—</b></span><span>95th percentile <b id="p95">—</b></span></div>
+        <p class="fine" id="timing">Latency runs from the end of speech to the grid click.</p>
+      </section>
+    </aside>
+    <section class="card history">
+      <div class="line"><h2>Round history</h2><span id="breakdown"></span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Round</th><th>Target</th><th>Command</th><th>Clicked</th><th>Result</th><th>Latency</th></tr></thead>
+        <tbody id="log"></tbody>
+      </table></div>
+      <p id="empty">Your first result will appear here.</p>
+    </section>
+  </main>
+</body>
+</html>

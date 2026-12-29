@@ -1,0 +1,5 @@
+# Native input and temporary screen annotations. No model runtime required.
+pyobjc-framework-Quartz==13.1 ; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices==13.1 ; sys_platform == "darwin"
+pillow==12.3.0
+pyobjc-framework-ScreenCaptureKit==13.1 ; sys_platform == "darwin"

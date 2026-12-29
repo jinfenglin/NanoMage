@@ -1,0 +1,6 @@
+[
+  {"op": "click", "x": 0.35, "y": 0.38},
+  {"op": "type", "text": "Verify the NanoMage action queue"},
+  {"op": "click", "x": 0.84, "y": 0.38},
+  {"op": "click", "x": 0.84, "y": 0.72}
+]

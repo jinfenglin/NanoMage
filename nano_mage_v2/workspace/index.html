@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>NanoMage · Desktop</title>
+<link rel="icon" href="/desktop/mark.svg" type="image/svg+xml">
+<link href="/desktop/style.css" rel="stylesheet">
+<link href="/desktop/settings.css" rel="stylesheet">
+<script type="module" src="/desktop/app.js"></script>
+</head>
+<body>
+<div id="app">
+<header class="bar">
+  <div class="bar-inner">
+    <div class="brand"><img src="/desktop/mark.svg" alt="" width="33" height="33">NanoMage</div>
+    <nav aria-label="Main views">
+      <button id="home" aria-pressed="true"><i data-icon="workspace"></i>Workspace</button>
+      <button id="history" aria-pressed="false"><i data-icon="history"></i>Activity</button>
+      <button id="preferences" aria-pressed="false" aria-controls="settingsPage"><i data-icon="settings"></i>Settings</button>
+    </nav>
+    <div class="bar-tools">
+      <button class="model" data-action="inspect" title="See connection details"><b class="dot"></b>Mage-VL <span>Local</span></button>
+      <button class="outline" id="float" disabled data-action="compact"><i data-icon="pip"></i>Compact view</button>
+      <button id="disconnect" class="icon" data-action="end" title="End session" aria-label="End session" hidden><i data-icon="power"></i></button>
+      <button class="icon" data-action="settings" aria-label="Session settings" title="Session settings"><i data-icon="sliders"></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="work">
+  <section id="targetPanel" aria-label="Target display">
+    <div class="display-tools">
+      <button class="target" data-action="settings" title="Change session settings"><i data-icon="monitor"></i><span id="displayName">Main display</span><i data-icon="down"></i></button>
+      <button class="mode" data-action="settings" id="mode"><b class="dot"></b>Preview</button>
+      <div class="spacer"></div>
+      <button class="fresh" id="fresh" data-action="inspect"></button>
+      <button class="icon" id="hide" title="Hide display preview" aria-label="Hide display preview"><i data-icon="eye"></i></button>
+      <button class="icon" id="expand" title="Enlarge display" aria-label="Enlarge display"><i data-icon="expand"></i></button>
+    </div>
+    <div class="screen" id="screen">
+      <div id="imageBox" hidden>
+        <canvas id="video" aria-label="Latest display sample"></canvas>
+        <div id="pointer" hidden><svg viewBox="0 0 30 34"><path fill="#554aea" stroke="white" stroke-width="2" stroke-linejoin="round" d="M2 2l25 15-11 2-5 12Z"/></svg><span>NanoMage</span></div>
+      </div>
+      <div id="veil"></div>
+    </div>
+    <div class="composer" id="chatDock">
+      <section id="conversation" aria-label="Conversation">
+        <div class="thread-header">
+          <h2><i data-icon="chat"></i>Conversation</h2>
+          <button class="icon" id="growChat" aria-expanded="false" aria-controls="messages" title="Expand chat" aria-label="Expand chat"><i data-icon="expand"></i></button>
+          <span id="answerState" role="status"></span>
+        </div>
+        <div class="scroll-area">
+          <div id="messages" role="log" aria-label="Messages" aria-relevant="additions" tabindex="0"></div>
+          <button type="button" id="latest" hidden><i data-icon="down"></i>Latest</button>
+        </div>
+        <form id="command">
+          <select id="intent" aria-label="Message type" title="Ask cannot send desktop input. Command can operate the desktop during Live control.">
+            <option value="ask">Ask</option><option value="command">Command</option>
+          </select>
+          <button type="button" id="voiceButton" class="voice" data-action="mic" aria-label="Microphone settings" title="Microphone settings"><i data-icon="mic"></i></button>
+          <button type="button" id="talk" hidden>Hold to talk</button>
+          <textarea rows="1" maxlength="1500" id="input" autocomplete="off" aria-label="Message NanoMage" aria-describedby="keyHint" placeholder="Ask a question or give a command…"></textarea>
+          <button type="submit" id="send" title="Send message" aria-label="Send message"><i data-icon="up"></i></button>
+        </form>
+      </section>
+      <div class="voice-feedback"><span id="speech" hidden></span><button id="correct" hidden>Edit transcript</button></div>
+      <div class="composer-meta">
+        <meter id="level" min="0" max="100" aria-label="Microphone level" hidden></meter>
+        <button id="resumeMic" hidden>Resume mic</button>
+        <span hidden id="micStatus"></span>
+        <button id="voiceMode" data-action="settings"><span class="wave" aria-hidden="true"></span><span id="micLabel"></span><i data-icon="down"></i></button>
+        <span id="keyHint">Enter to send · Shift + Enter for a new line</span>
+        <button id="safety" data-action="shortcuts"><kbd>Esc</kbd> Emergency stop</button>
+      </div>
+    </div>
+  </section>
+
+  <aside id="task" class="task" aria-label="Current task">
+    <div class="task-head"><h1><i data-icon="route"></i>Current task</h1><span class="timer" title="Task duration"><i data-icon="timer"></i><span id="timer"></span></span></div>
+    <div class="task-body" aria-live="polite" aria-atomic="true" id="taskBody"></div>
+    <div id="taskActions" class="task-actions"></div>
+  </aside>
+</main>
+<section id="activity" hidden aria-label="Session activity">
+  <div class="history-top"><div><h1>Activity</h1><p>Recent events in this tab, newest first.</p></div><div id="historyTools"><button class="outline" data-action="inspect"><i data-icon="pulse"></i>Diagnostics</button><button class="stop" data-action="stop" id="historyStop"><i data-icon="square"></i>Stop task</button></div></div>
+  <div class="filters" id="filters"></div>
+  <div class="log-scroll"><table><thead><tr><th>Time</th><th>Source</th><th>Event</th></tr></thead><tbody id="events"></tbody></table></div>
+</section>
+<section id="settingsPage" hidden aria-labelledby="settingsHeading">
+  <div class="config-heading">
+    <div>
+      <h1 id="settingsHeading">Settings</h1>
+      <p>Desktop defaults for this Mac. Changes apply when you start a new session.</p>
+    </div>
+    <button class="stop" data-action="stop" id="settingsStop" hidden><i data-icon="square"></i>Stop task</button>
+  </div>
+  <div class="config-session" id="settingsSession" hidden>
+    <i data-icon="pulse"></i><span>Your active session keeps its current settings.</span>
+    <button type="button" data-action="inspect">View diagnostics</button>
+  </div>
+  <form id="settingsForm">
+    <div id="settingsFields"></div>
+    <div class="config-footer">
+      <button type="button" id="defaults" disabled><i data-icon="retry"></i>Restore defaults</button>
+      <span id="settingsStatus" role="status" aria-live="polite">Loading settings…</span>
+      <button class="outline" type="button" id="reloadSettings" hidden>Try again</button>
+      <button class="outline" type="button" id="discardSettings" disabled>Discard</button>
+      <button class="primary" id="saveSettings" disabled>Save changes</button>
+    </div>
+  </form>
+</section>
+</div>
+<dialog id="modal" aria-labelledby="modalTitle"><div class="modal-head"><h2 id="modalTitle"></h2><button class="icon" id="close" aria-label="Close"><i data-icon="x"></i></button></div><div id="content"></div></dialog>
+<div id="error" role="alert" hidden></div>
+  <dialog id="setup" aria-labelledby="setupTitle">
+    <h2 id="setupTitle">Start a session</h2>
+    <p>Choose a mode and an optional microphone. Audio and screen video stay on this Mac.</p>
+    <label>Mode<select id="control"><option value="preview">Preview</option><option value="live">Live control</option></select></label>
+    <label id="targetRow" hidden>Target display<select id="display"></select></label>
+    <p id="modeNote"></p>
+    <label class="voice-enable"><input type="checkbox" id="voice">Voice commands</label>
+    <div id="voiceOptions" hidden>
+      <label id="micRow">Microphone<select id="microphone"><option value="">System default</option></select></label>
+      <label>Activation<select id="activation"><option value="wake">Hands-free</option><option value="push">Hold to talk</option></select></label>
+      <label>Speech language<select id="language"><option value="">Detect automatically</option><option value="en">English</option><option value="zh">Chinese</option></select></label>
+      <p id="voiceNote"></p>
+    </div>
+    <div class="row"><button type="button" id="dismiss" class="outline">Cancel</button><button type="button" id="connect" class="primary">Share screen</button></div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NanoMage · Live activity</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/monitor.css">
+  <script type="module" src="/monitor.js"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z" fill="currentColor"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5ZM8 11l3 3 5-5"/></symbol>
+  </svg>
+  <header><div class="wrap row">
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#4656ed" d="M2 25V7a5 5 0 0 1 9-3l10 13V2h5a4 4 0 0 1 4 4v19a5 5 0 0 1-9 3L11 15v15H7a5 5 0 0 1-5-5"/></svg>NanoMage</div>
+    <span class="local"><svg><use href="#shield"/></svg>Local processing</span>
+  </div></header>
+  <main class="wrap">
+    <div class="top row">
+      <div><h1>Live activity</h1><p>Follow screen changes and speech on one timeline.</p></div>
+      <div class="controls">
+        <span id="state" role="status">Ready</span><time id="timer">00:00</time>
+        <button id="toggle"><svg><use href="#play"/></svg><span>Start capture</span></button>
+      </div>
+    </div>
+    <div id="warning" role="alert" hidden></div>
+    <div class="grid">
+      <aside>
+        <section class="card">
+          <div class="row heading"><h2><svg><use href="#monitor"/></svg>Screen</h2><small>Mage-VL</small></div>
+          <div class="preview">
+            <svg id="illustration" viewBox="0 0 300 165" aria-hidden="true">
+              <defs>
+                <linearGradient id="sky" x2="1" y2="1"><stop stop-color="#94c4ff"/><stop offset=".53" stop-color="#6675f6"/><stop offset="1" stop-color="#957aff"/></linearGradient>
+                <linearGradient id="sweep" x2=".3" y2=".9"><stop stop-color="#fbfdff" stop-opacity=".95"/><stop offset=".52" stop-color="#b8cbff" stop-opacity=".7"/><stop offset="1" stop-color="#7651fe" stop-opacity=".15"/></linearGradient>
+              </defs>
+              <rect width="300" height="165" fill="url(#sky)"/>
+              <path d="M-40 140 Q18 9 112 103 T340 34 V190H-40" fill="#5d4bdd" opacity=".38"/>
+              <path d="M-10 146C87 168 129 -49 311 0V60C147 26 139 222 -10 181Z" fill="url(#sweep)"/>
+              <path d="M-24 97C92 215 155 68 320 102V170H-24" fill="url(#sweep)" opacity=".62"/>
+              <g transform="translate(170,84) rotate(-12)" stroke="#fff" stroke-width="2.8" stroke-linejoin="round" fill="#1e265a">
+                <path d="M0 0V35L9 26 15 40 22 37 15 23H28Z"/>
+              </g>
+              <g stroke="white" stroke-width="2" stroke-linecap="round" fill="none" opacity=".95">
+                <path d="M17 30V17h13M270 17h13v13M17 135v13h13M270 148h13v-13"/>
+              </g>
+            </svg>
+            <canvas id="preview" hidden></canvas>
+          </div>
+          <p id="screenInfo">Choose a screen, window or tab when you start.</p>
+        </section>
+        <section class="card">
+          <div class="row heading"><h2><svg><use href="#mic"/></svg>Microphone</h2>
+            <input type="checkbox" role="switch" aria-label="Record microphone" id="micOn" checked>
+          </div>
+          <canvas id="levels" width="570" height="88" aria-label="Microphone level"></canvas>
+          <p id="micInfo">Record your voice and transcribe it locally with Whisper.</p>
+          <div id="recording" hidden>
+            <audio id="audio" controls></audio>
+            <a id="downloadVoice" download="nanomage-voice.wav"><svg><use href="#save"/></svg>Save audio</a>
+          </div>
+        </section>
+        <p class="note" id="note">Screen frames are processed in memory. Save your audio and timeline before reloading or starting another capture.</p>
+      </aside>
+      <section class="card timeline">
+        <div class="row heading">
+          <h2>Timeline <span id="total">0</span></h2>
+          <button id="export" disabled><svg><use href="#save"/></svg>Save timeline</button>
+        </div>
+        <div class="tabs" role="group" aria-label="Filter events">
+          <button data-channel="all" aria-pressed="true">All</button>
+          <button data-channel="screen" aria-pressed="false">Screen</button>
+          <button data-channel="voice" aria-pressed="false">Voice</button>
+        </div>
+        <div id="empty">
+          <div class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <h3 id="emptyTitle">Ready to capture</h3>
+          <p id="emptyText">Start capture, then switch to the app you want to describe. Speak as you work.</p>
+        </div>
+        <ol id="events" aria-live="polite" hidden></ol>
+        <div class="row stats"><span id="videoRate">0 frames</span><span id="audioTime">0.0 s audio</span></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

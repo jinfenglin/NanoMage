@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-model="{{model}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NanoMage · Chat</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/chat.css">
+  <link rel="stylesheet" href="/agent.css">
+  <script type="module" src="/chat.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <path fill="#4656ed" d="M2 25V7a5 5 0 0 1 9-3l10 13V2h5a4 4 0 0 1 4 4v19a5 5 0 0 1-9 3L11 15v15H7a5 5 0 0 1-5-5"/>
+      </svg>NanoMage
+    </div>
+    <div class="models" role="group" aria-label="Reply model">
+      <button data-role="fast" title="Fast model · Mage-VL 4B"><svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Mage-VL</button>
+      <button data-role="slow" title="Slow model · Qwen3 4B Instruct"><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Qwen3</button>
+    </div>
+    <div class="tools">
+      <a class="workspace-link" href="/desktop" target="_blank" rel="noopener">Workspace ↗</a>
+      <button id="agent"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>Desktop</button>
+    <button id="new" title="Start a new conversation"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button></div>
+  </header>
+  <dialog id="setup" aria-labelledby="setupTitle">
+    <h2 id="setupTitle">Desktop agent</h2>
+    <p>Mage-VL uses screen video to answer questions or perform tasks on this Mac.</p>
+    <label>Mode<select id="control"><option value="preview">Preview</option><option value="live">Live control</option></select></label>
+    <label id="targetRow" hidden>Target display<select id="display"></select></label>
+    <p id="modeNote"></p>
+    <label class="voice"><input type="checkbox" id="voice">Voice commands</label>
+    <div id="voiceOptions" hidden>
+      <label id="micRow">Microphone<select id="microphone"><option value="">System default</option></select></label>
+      <label>Activation<select id="activation"><option value="wake">Hands-free</option><option value="push">Hold to talk</option></select></label>
+      <label>Speech language<select id="language"><option value="">Detect automatically</option><option value="en">English</option><option value="zh">Chinese</option></select></label>
+      <p id="voiceNote"></p>
+    </div>
+    <div class="tools"><button type="button" id="dismiss">Cancel</button><button type="button" id="connect">Share screen</button></div>
+  </dialog>
+  <main>
+    <section id="agentBar" hidden>
+      <div class="agentRow"><strong id="agentMode"></strong><span id="agentStatus" role="status"></span><span id="elapsed"></span>
+        <button id="floatMonitor">Float monitor</button><button id="retryStep" hidden>Retry step</button><button id="cancelGoal" hidden>Cancel task</button><button id="disconnect">Disconnect</button>
+      </div>
+      <div class="agentRow detail">
+        <span id="frameCount"></span>
+        <button id="showDisplay" aria-expanded="false" aria-controls="displayImage" hidden>Show display</button>
+        <meter id="level" aria-label="Microphone input" min="0" max="100" value="0" hidden></meter>
+        <span id="micStatus"></span>
+        <button id="resumeMic" hidden>Resume mic</button>
+        <button id="talk" hidden>Hold to talk</button>
+      </div>
+      <img id="displayImage" alt="Current view of the selected display" hidden>
+      <p id="speech" hidden></p>
+      <div id="queuedSteps" aria-live="polite" hidden></div>
+      <details id="activity"><summary>Activity <span id="latest"></span></summary>
+        <ol id="events" aria-label="Recent agent events"></ol>
+      </details>
+    </section>
+    <section id="intro">
+      <svg id="wave" viewBox="0 0 340 138" aria-hidden="true">
+        <defs><linearGradient id="ink" x1="0" x2="1" y1="0" y2=".1">
+          <stop stop-color="#7fafff"/><stop offset=".27" stop-color="#235de8"/>
+          <stop offset=".60" stop-color="#5340e8"/><stop offset="1" stop-color="#c3a5ff"/>
+        </linearGradient></defs>
+        <g fill="none" stroke="url(#ink)" stroke-width="1.2"></g>
+      </svg>
+      <h1 id="headline">How can I help?</h1>
+      <p id="introText">Switch models anytime. Both share this conversation.</p>
+    </section>
+    <section id="messages" aria-label="Conversation" aria-live="polite" hidden></section>
+    <div id="dock">
+      <div role="alert" id="error" hidden></div>
+      <form>
+        <textarea rows="1" aria-label="Message" autofocus></textarea>
+        <footer>
+          <span class="local"><i></i>Local · SGLang</span>
+          <span class="hint">Shift + Enter for a new line</span>
+          <button id="send" aria-label="Send message" disabled>
+            <svg id="arrow" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
+            <svg id="stop" viewBox="0 0 24 24" hidden><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
+          </button>
+        </footer>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

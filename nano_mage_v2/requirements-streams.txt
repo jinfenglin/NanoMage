@@ -1,0 +1,8 @@
+# Install in the same v2 environment as the inference client.
+pywhispercpp==1.5.1
+webrtcvad-wheels==2.0.14
+silero-vad==6.2.0
+onnxruntime==1.23.2
+websockets==15.0.1
+fastapi==0.169.1
+uvicorn==0.58.0
